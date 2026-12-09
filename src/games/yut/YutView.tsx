@@ -153,6 +153,7 @@ export function YutView({ state, names, avatars, mySide, myTurn, busy, onThrow, 
   const movable = new Set(options.map((o) => o.piece));
   const selOpt = options.find((o) => o.piece === selected) ?? null;
   const turnSide = state.sideOf[state.turn];
+  const destXY = selOpt ? P(selOpt.dest === DONE ? 0 : selOpt.dest) : null;
 
   const pickPiece = (piece: number) => {
     if (!canMove) return;
@@ -284,19 +285,8 @@ export function YutView({ state, names, avatars, mySide, myTurn, busy, onThrow, 
               </g>
             );
           })}
-          {selOpt &&
-            (() => {
-              const dest = selOpt.dest === DONE ? 0 : selOpt.dest;
-              const [x, y] = P(dest);
-              return (
-                <g className="dest-marker" onClick={() => onMove(selOpt.piece, selOpt.value)}>
-                  <circle cx={x} cy={y} r={30} />
-                  <text x={x} y={y - 38} textAnchor="middle">
-                    {selOpt.dest === DONE ? '도착!' : selOpt.captures ? '잡기!' : selOpt.stacks ? '업기!' : '여기!'}
-                  </text>
-                </g>
-              );
-            })()}
+          {/* 도착 칸 표시 고리는 말 아래에 (잡을 말·업을 말이 보이게). 누르는 곳은 말 위에 따로 둔다 */}
+          {destXY && <circle className="dest-ring" cx={destXY[0]} cy={destXY[1]} r={30} />}
           {[...tokensAt.entries()].flatMap(([node, groups]) =>
             groups.map((g, gi) => {
               const [x, y] = P(node);
@@ -305,6 +295,16 @@ export function YutView({ state, names, avatars, mySide, myTurn, busy, onThrow, 
               const glow = isMine && g.pieces.some((p) => movable.has(p) || options.some((o) => o.group.includes(p)));
               return token(g.side, g.pieces.length, x + off, y - off * 0.4, `n${node}s${g.side}`, glow, glow ? () => pickPiece(g.pieces[0]) : undefined);
             }),
+          )}
+          {selOpt && destXY && (
+            // 말보다 나중에 그려 초록 동그라미 안 어디를 눌러도(그 칸의 상대 말 위라도) 움직인다
+            <g className="dest-marker" onClick={() => onMove(selOpt.piece, selOpt.value)}>
+              <circle cx={destXY[0]} cy={destXY[1]} r={32} fill="transparent" pointerEvents="all" />
+              {/* 맨 윗줄이면 글자가 판 밖으로 나가므로 칸 아래에 쓴다 */}
+              <text x={destXY[0]} y={destXY[1] - 38 >= 24 ? destXY[1] - 38 : destXY[1] + 56} textAnchor="middle">
+                {selOpt.dest === DONE ? '도착!' : selOpt.captures ? '잡기!' : selOpt.stacks ? '업기!' : '여기!'}
+              </text>
+            </g>
           )}
           {pop && (
             <g key={pop.key} className="board-pop" style={{ transform: `translate(${P(pop.node)[0]}px, ${P(pop.node)[1]}px)` }}>

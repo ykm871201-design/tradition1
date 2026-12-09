@@ -85,7 +85,8 @@ async function yutStep(p) {
     await sleep(150);
     const dest = page.locator('.dest-marker');
     if ((await dest.count()) > 0) {
-      await dest.first().dispatchEvent('click');
+      // 실제로 눌러 본다 (다른 말에 가려 눌리지 않으면 여기서 실패한다)
+      await dest.first().click({ timeout: 3000 });
       await sleep(700);
       return true;
     }

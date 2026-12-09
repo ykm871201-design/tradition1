@@ -957,7 +957,8 @@ h3 {
 .dest-marker {
   cursor: pointer;
 }
-.dest-marker circle {
+.dest-ring {
+  pointer-events: none;
   fill: rgba(58, 154, 91, 0.35);
   stroke: var(--green);
   stroke-width: 5;
