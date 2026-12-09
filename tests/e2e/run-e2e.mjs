@@ -33,27 +33,38 @@ async function newPlayer(label, viewport = { width: 1180, height: 820 }) {
   return { ctx, page, label };
 }
 
-async function createRoom(p, game, name) {
-  await p.page.goto(`${BASE}/play/${game}/online`);
-  await p.page.locator('.text-input').fill(name);
-  await p.page.getByRole('button', { name: '방 만들기!' }).click();
-  await p.page.waitForURL(/\/room\//, { timeout: 15000 });
-  await p.page.locator('.code-big').waitFor();
-  const code = (await p.page.locator('.code-big').innerText()).replace(/\D/g, '');
-  return code;
+const GAMES = ['yut', 'gonu', 'tuho', 'sangaji'];
+// 선생님: 놀이를 골라 수업 방 만들기 → 참여 코드
+async function createClass(t, game) {
+  await t.page.goto(`${BASE}/teacher`);
+  await t.page.locator('.teacher-games .game-card').nth(GAMES.indexOf(game)).click();
+  await t.page.waitForURL(/\/class\//, { timeout: 15000 });
+  await t.page.locator('.code-big').first().waitFor();
+  return (await t.page.locator('.code-big').first().innerText()).replace(/\D/g, '');
 }
-async function joinRoom(p, code, name, avatar = 1) {
-  await p.page.goto(`${BASE}/join`);
-  await p.page.locator('.code-input').fill(code);
+// 학생: QR코드 링크(/join?code=)로 들어가기
+async function joinClass(p, code, name, avatar = 1) {
+  await p.page.goto(`${BASE}/join?code=${code}`);
   await p.page.locator('.text-input').fill(name);
   await p.page.locator('.avatar-choice').nth(avatar).click();
   await p.page.getByRole('button', { name: '들어가기!' }).click();
-  await p.page.waitForURL(/\/room\//, { timeout: 15000 });
+  await p.page.waitForURL(/\/class\//, { timeout: 15000 });
+  await p.page.locator('.student-wait').waitFor({ timeout: 10000 });
 }
-async function startGame(host) {
-  const btn = host.page.getByRole('button', { name: '▶ 놀이 시작!' });
-  await btn.waitFor({ timeout: 10000 });
-  await btn.click();
+async function teacherClick(t, name) {
+  const btn = t.page.getByRole('button', { name });
+  await btn.first().waitFor({ timeout: 10000 });
+  await btn.first().click();
+  await sleep(800);
+}
+const studentsIn = (t) => t.page.locator('.student-chip:not(.offline)').count();
+async function waitFor(cond, ms = 15000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (await cond()) return true;
+    await sleep(300);
+  }
+  return false;
 }
 const finished = (p) => p.page.locator('.result-card').isVisible();
 
@@ -243,123 +254,127 @@ try {
   await solo.page.locator('.error-text').waitFor({ timeout: 10000 });
   ok('없는 코드를 넣으면 안내가 나와요', await solo.page.locator('.error-text').isVisible(), await solo.page.locator('.error-text').innerText());
 
-  // 3) 윷놀이 3명 개인전 + 새로고침 재접속 + 다시 대결
-  const A = await newPlayer('A');
-  const B = await newPlayer('B', { width: 820, height: 1180 });
-  const C = await newPlayer('C', { width: 390, height: 844 });
-  const code = await createRoom(A, 'yut', '보름달');
-  ok('방을 만들면 4자리 코드가 생겨요', /^\d{4}$/.test(code), code);
-  await joinRoom(B, code, '별똥별', 2);
-  await joinRoom(C, code, '무지개', 3);
-  await A.page.locator('.lobby-player:not(.empty)').nth(2).waitFor({ timeout: 10000 });
-  ok('대기실에 3명이 실시간으로 보여요', (await A.page.locator('.lobby-player:not(.empty)').count()) === 3);
-  await shot(A, 'lobby-host');
-  await shot(C, 'lobby-phone');
-  // 방장 인원 제한: 3명으로 줄이고 4번째가 못 들어오는지
-  await A.page.locator('.seg button', { hasText: /^3명$/ }).click().catch(() => {});
-  await sleep(600);
-  const D = await newPlayer('D');
-  await D.page.goto(`${BASE}/join`);
-  await D.page.locator('.code-input').fill(code);
-  await D.page.locator('.text-input').fill('초승달');
-  await D.page.getByRole('button', { name: '들어가기!' }).click();
-  await D.page.locator('.error-text').waitFor({ timeout: 10000 }).catch(() => {});
-  ok('정원이 차면 더 못 들어와요', await D.page.locator('.error-text').isVisible(), await D.page.locator('.error-text').innerText().catch(() => ''));
+  // 3) 선생님 수업 방: 윷놀이 (학생 5명, 여러 화면 크기)
+  const T = await newPlayer('선생님');
+  const code = await createClass(T, 'yut');
+  ok('선생님이 수업 방을 만들면 4자리 코드와 QR이 나와요', /^\d{4}$/.test(code) && (await T.page.locator('.qr').isVisible()), code);
+  const views = [undefined, { width: 820, height: 1180 }, { width: 390, height: 844 }, { width: 1180, height: 820 }, { width: 820, height: 1180 }];
+  const S = [];
+  for (let i = 0; i < 5; i++) {
+    S.push(await newPlayer(`학생${i + 1}`, views[i]));
+    await joinClass(S[i], code, ['보름달', '별똥별', '무지개', '해바라기', '솔방울'][i], i + 1);
+  }
+  ok('선생님 화면에 들어온 학생이 실시간으로 보여요', await waitFor(async () => (await studentsIn(T)) === 5), `${await studentsIn(T)}명`);
+  ok('학생은 기다리는 화면을 봐요', (await S[2].page.locator('.wait-msg').innerText()).includes('모둠'));
+  await shot(T, 'class-teacher-gathering');
+  await shot(S[2], 'class-student-wait-phone');
+  await T.page.getByRole('button', { name: '📺 크게 보여 주기' }).click();
+  await sleep(400);
+  await shot(T, 'class-teacher-bigcode');
+  await T.page.locator('.big-code').click();
 
-  await startGame(A);
-  await A.page.locator('.yut-board').waitFor({ timeout: 10000 });
-  await B.page.locator('.yut-board').waitFor({ timeout: 10000 });
-  ok('시작하면 모두의 화면이 윷판으로 바뀌어요', await C.page.locator('.yut-board').isVisible({ timeout: 10000 }));
+  await teacherClick(T, '🎲 랜덤으로 모둠 짓기');
+  ok('랜덤으로 모둠을 지으면 모둠 카드가 생겨요', await waitFor(async () => (await T.page.locator('.group-card').count()) === 2), `${await T.page.locator('.group-card').count()}모둠`);
+  ok('학생 화면에 우리 모둠 친구들이 보여요', await waitFor(async () => (await S[0].page.locator('.my-group li').count()) >= 2));
+  await shot(S[1], 'class-student-grouped');
+  await teacherClick(T, '🎲 다시 섞기');
+  await teacherClick(T, '▶ 모두 시작!');
+  ok('선생님이 모두 시작하면 학생 5명 모두 윷판으로 들어가요', await waitFor(async () => (await Promise.all(S.map((p) => p.page.locator('.yut-board').isVisible()))).every(Boolean)));
+  ok('모둠 방에는 다시 시작 버튼이 없어요', (await S[0].page.getByRole('button', { name: '처음부터' }).count()) === 0);
+  await shot(T, 'class-teacher-playing');
+  await shot(S[0], 'class-yut-student');
 
-  // 놀이 중 들어오기 막기
-  await D.page.reload();
-  await D.page.locator('.code-input').fill(code);
-  await D.page.locator('.text-input').fill('초승달');
-  await D.page.getByRole('button', { name: '들어가기!' }).click();
-  await D.page.locator('.error-text').waitFor({ timeout: 10000 }).catch(() => {});
-  ok('놀이 중에는 새로 못 들어와요', await D.page.locator('.error-text').isVisible(), await D.page.locator('.error-text').innerText().catch(() => ''));
+  // 놀이 중에 늦게 온 학생은 기다린다
+  const L = await newPlayer('늦은학생', { width: 820, height: 1180 });
+  await joinClass(L, code, '늦은친구', 7);
+  ok('놀이 중에 온 학생은 다음 판을 기다려요', (await L.page.locator('.wait-msg').innerText()).includes('다음 판'));
+  ok('선생님 화면에 새로 온 학생 표시', await waitFor(async () => (await T.page.locator('.new-tag').count()) === 1));
 
-  // 몇 번 진행 후 B 새로고침
-  for (let i = 0; i < 6; i++) for (const p of [A, B, C]) await yutStep(p);
-  await shot(A, 'yut-landscape');
-  await shot(B, 'yut-portrait');
-  await shot(C, 'yut-phone');
-  await B.page.reload();
-  await B.page.locator('.yut-board').waitFor({ timeout: 15000 });
-  ok('새로고침해도 같은 방·같은 판으로 돌아와요', await B.page.locator('.yut-board').isVisible());
+  // 새로고침해도 내 모둠 판으로
+  for (let i = 0; i < 4; i++) for (const p of S) await yutStep(p);
+  await S[1].page.reload();
+  ok('학생이 새로고침해도 내 모둠 놀이로 돌아와요', await S[1].page.locator('.yut-board').isVisible({ timeout: 15000 }).catch(() => false) || (await waitFor(() => S[1].page.locator('.yut-board').isVisible())));
 
-  await playYut([A, B, C], '윷놀이 3명');
-  await shot(A, 'yut-result');
-  await A.page.getByRole('button', { name: /대기실로/ }).click();
-  await B.page.locator('.lobby').waitFor({ timeout: 10000 }).catch(() => {});
-  ok('방장이 대기실로 가면 모두 같은 방 대기실로 돌아가요', await B.page.locator('.lobby').isVisible());
+  await playYut(S, '윷놀이 모둠 2개');
+  ok('학생 결과 화면에는 다시 대결 대신 선생님 안내가 나와요', (await S[0].page.locator('.waiting-note').isVisible()) && (await S[0].page.getByRole('button', { name: /다시 대결/ }).count()) === 0);
+  await shot(S[0], 'class-yut-result-student');
+  ok('선생님 화면에 모둠별 결과가 모여요', await waitFor(async () => (await T.page.locator('.group-card.gs-finished').count()) === 2));
+  await shot(T, 'class-teacher-results');
 
-  // 방장이 나가면 방장 넘기기
-  await A.page.locator('.topbar .icon-btn').first().click();
-  await A.page.getByRole('button', { name: /나가기/ }).last().click();
-  await sleep(1500);
-  const crownB = await B.page.locator('.lobby-player.me .crown').count();
-  const crownC = await C.page.locator('.lobby-player.me .crown').count();
-  ok('방장이 나가면 다른 친구가 방장이 돼요', crownB + crownC === 1);
-  for (const p of [A, B, C, D]) await p.ctx.close();
+  await teacherClick(T, '🔁 같은 모둠으로 새 판');
+  ok('같은 모둠으로 새 판: 학생 결과가 닫히고 새 윷판', await waitFor(async () => !(await S[3].page.locator('.result-card').isVisible()) && (await S[3].page.locator('.yut-board').isVisible())));
+  await teacherClick(T, '⏹ 모두 멈추기');
+  ok('모두 멈추면 학생들이 기다리는 화면으로 돌아가요', await waitFor(async () => (await Promise.all(S.map((p) => p.page.locator('.student-wait').isVisible()))).every(Boolean)));
+  await teacherClick(T, '🎲 다시 섞기');
+  ok('다시 섞으면 늦게 온 학생도 모둠에 들어가요', await waitFor(async () => (await L.page.locator('.my-group').isVisible())));
 
-  // 4) 고누 (우물고누, 호박고누)
-  for (const variant of ['umul', 'hobak']) {
-    const P = await newPlayer('G1');
-    const Q = await newPlayer('G2', { width: 820, height: 1180 });
-    const c = await createRoom(P, 'gonu', '해님');
-    await joinRoom(Q, c, '달님', 4);
-    if (variant === 'hobak') {
-      await P.page.locator('.seg button', { hasText: '호박고누' }).click();
-      await sleep(500);
+  // 내보내기
+  const chip = T.page.locator('.student-chip', { hasText: '늦은친구' });
+  await chip.locator('.kick').click();
+  await T.page.locator('.modal').getByRole('button', { name: '내보내기', exact: true }).click();
+  ok('선생님이 내보낸 학생은 수업 방에서 나가요', await waitFor(async () => (await L.page.getByText(/수업 방에 (없어요|들어갈 수 없어요)/).count()) > 0));
+  await teacherClick(T, '🚪 수업 끝내기');
+  await T.page.locator('.modal').getByRole('button', { name: '수업 끝내기' }).click();
+  await T.page.waitForURL(/\/teacher/, { timeout: 10000 });
+  ok('수업을 끝내면 학생 화면도 끝 안내로 바뀌어요', await waitFor(async () => (await S[0].page.getByText('수업이 끝났어요').count()) > 0 || (await S[0].page.getByText('수업 방에 들어갈 수 없어요').count()) > 0));
+  for (const p of [T, L, ...S]) await p.ctx.close();
+
+  // 4) 고누: 3명 → 2명 짝 + 1명 컴퓨터와 연습, 호박고누
+  {
+    const T2 = await newPlayer('선생님2');
+    const c = await createClass(T2, 'gonu');
+    await teacherClick(T2, '호박고누 (보통)');
+    const ps = [];
+    for (let i = 0; i < 3; i++) {
+      ps.push(await newPlayer(`고누${i}`, i === 1 ? { width: 820, height: 1180 } : undefined));
+      await joinClass(ps[i], c, ['해님', '달님', '별님'][i], i + 3);
     }
-    await startGame(P);
-    await P.page.locator('.gonu-board').waitFor({ timeout: 10000 });
-    await Q.page.locator('.gonu-board').waitFor({ timeout: 10000 });
-    await sleep(400);
-    await shot(P, `gonu-${variant}`);
-    await shot(Q, `gonu-${variant}-portrait`);
-    await playGonu([P, Q], variant === 'umul' ? '우물고누' : '호박고누');
-    await shot(P, `gonu-${variant}-result`);
-    if (variant === 'umul') {
-      await P.page.getByRole('button', { name: /다시 대결/ }).click();
-      await sleep(1500);
-      const fresh = !(await Q.page.locator('.result-card').isVisible()) && (await Q.page.locator('.gonu-board').isVisible());
-      ok('다시 대결을 누르면 같은 친구와 바로 새 판이 시작돼요', fresh);
-    }
-    await P.ctx.close();
-    await Q.ctx.close();
+    await waitFor(async () => (await studentsIn(T2)) === 3);
+    await teacherClick(T2, '🎲 랜덤으로 모둠 짓기');
+    await teacherClick(T2, '▶ 모두 시작!');
+    await waitFor(async () => (await Promise.all(ps.map(async (p) => (await p.page.locator('.gonu-board').isVisible()) || (await p.page.locator('.solo-banner').isVisible())))).every(Boolean));
+    const soloP = [];
+    const pair = [];
+    for (const p of ps) ((await p.page.locator('.solo-banner').isVisible()) ? soloP : pair).push(p);
+    ok('고누는 2명이 짝, 남은 1명은 컴퓨터와 연습해요', soloP.length === 1 && pair.length === 2);
+    await shot(soloP[0] ?? ps[0], 'class-gonu-solo');
+    await shot(pair[0] ?? ps[0], 'class-gonu-hobak');
+    await playGonu(pair, '수업 방 호박고누');
+    ok('선생님 화면에 고누 결과가 올라가요', await waitFor(async () => (await T2.page.locator('.group-card.gs-finished').count()) === 1));
+    for (const p of [T2, ...ps]) await p.ctx.close();
   }
 
-  // 5) 투호 3명 동시
+  // 5) 투호: 3명 한 모둠 동시에
   {
+    const T3 = await newPlayer('선생님3');
+    const c = await createClass(T3, 'tuho');
     const ps = [await newPlayer('T1'), await newPlayer('T2', { width: 820, height: 1180 }), await newPlayer('T3', { width: 844, height: 390 })];
-    const c = await createRoom(ps[0], 'tuho', '화살왕');
-    await joinRoom(ps[1], c, '투호짱', 5);
-    await joinRoom(ps[2], c, '명중이', 6);
-    await startGame(ps[0]);
-    await ps[0].page.locator('.tuho-svg').waitFor({ timeout: 10000 });
-    await sleep(5000);
-    await shot(ps[0], 'tuho');
-    await shot(ps[2], 'tuho-phone-landscape');
+    for (const [i, p] of ps.entries()) await joinClass(p, c, ['화살왕', '투호짱', '명중이'][i], i + 5 > 7 ? 0 : i + 5);
+    await waitFor(async () => (await studentsIn(T3)) === 3);
+    await teacherClick(T3, '🎲 랜덤으로 모둠 짓기');
+    await teacherClick(T3, '▶ 모두 시작!');
+    await ps[0].page.locator('.tuho-svg').waitFor({ timeout: 15000 });
+    await sleep(800);
+    await shot(ps[2], 'class-tuho-phone-landscape');
     await playTuho(ps);
-    await shot(ps[0], 'tuho-result');
-    for (const p of ps) await p.ctx.close();
+    await shot(ps[0], 'class-tuho-result');
+    for (const p of [T3, ...ps]) await p.ctx.close();
   }
 
-  // 6) 산가지 2명
+  // 6) 산가지: 2명
   {
+    const T4 = await newPlayer('선생님4');
+    const c = await createClass(T4, 'sangaji');
     const ps = [await newPlayer('S1'), await newPlayer('S2', { width: 820, height: 1180 })];
-    const c = await createRoom(ps[0], 'sangaji', '셈쟁이');
-    await joinRoom(ps[1], c, '막대기', 7);
-    await startGame(ps[0]);
+    for (const [i, p] of ps.entries()) await joinClass(p, c, ['셈쟁이', '막대기'][i], i + 6);
+    await waitFor(async () => (await studentsIn(T4)) === 2);
+    await teacherClick(T4, '🎲 랜덤으로 모둠 짓기');
+    await teacherClick(T4, '▶ 모두 시작!');
     await ps[0].page.locator('.sangaji-svg').waitFor({ timeout: 15000 });
-    await sleep(4500);
-    await shot(ps[0], 'sangaji-online');
-    await shot(ps[1], 'sangaji-online-portrait');
+    await shot(ps[1], 'class-sangaji-portrait');
     await playSangaji(ps);
-    await shot(ps[0], 'sangaji-result');
-    for (const p of ps) await p.ctx.close();
+    ok('선생님 화면에 산가지 결과가 올라가요', await waitFor(async () => (await T4.page.locator('.group-card.gs-finished').count()) === 1));
+    for (const p of [T4, ...ps]) await p.ctx.close();
   }
 } catch (e) {
   ok('예상하지 못한 오류 없이 끝나요', false, e.stack);

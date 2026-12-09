@@ -77,3 +77,37 @@ describe('쓰기 권한', () => {
     await assertFails(set(ref(dbOf('alice'), 'players/room1/alice/presence'), null));
   });
 });
+
+describe('선생님 수업 방', () => {
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await update(ref(ctx.database(), '/'), {
+        'classes/c1': { code: '5678', game: 'tuho', teacherUid: 'teacher', status: 'gathering', round: 0, updatedAt: 1 },
+        'classMembers/c1/alice': { name: '앨리스', avatar: 0, joinedAt: 1 },
+        'classMembers/c1/bob': { name: '밥', avatar: 1, joinedAt: 2 },
+      });
+    });
+  });
+  it('선생님과 그 수업 학생만 수업 정보를 읽는다', async () => {
+    await assertSucceeds(get(ref(dbOf('teacher'), 'classes/c1')));
+    await assertSucceeds(get(ref(dbOf('alice'), 'classes/c1')));
+    await assertFails(get(ref(dbOf('mallory'), 'classes/c1')));
+    await assertFails(get(ref(dbOf('alice'), 'classes')));
+  });
+  it('학생 명단은 선생님만, 학생은 자기 정보만 읽는다', async () => {
+    await assertSucceeds(get(ref(dbOf('teacher'), 'classMembers/c1')));
+    await assertFails(get(ref(dbOf('alice'), 'classMembers/c1')));
+    await assertSucceeds(get(ref(dbOf('alice'), 'classMembers/c1/alice')));
+    await assertFails(get(ref(dbOf('alice'), 'classMembers/c1/bob')));
+  });
+  it('학생은 자기 접속 상태만 쓰고, 수업·배정은 못 바꾼다', async () => {
+    const d = dbOf('alice');
+    await assertSucceeds(set(ref(d, 'classMembers/c1/alice/presence'), { online: true, lastSeen: serverTimestamp() }));
+    await assertFails(set(ref(d, 'classMembers/c1/bob/presence'), { online: false, lastSeen: 1 }));
+    await assertFails(set(ref(d, 'classMembers/c1/alice/assign'), { round: 1, group: 0, roomId: 'x' }));
+    await assertFails(set(ref(d, 'classMembers/c1/alice/name'), '바꿈'));
+    await assertFails(set(ref(d, 'classes/c1/status'), 'playing'));
+    await assertFails(set(ref(dbOf('teacher'), 'classes/c1/status'), 'playing'));
+    await assertFails(set(ref(dbOf('mallory'), 'classMembers/c1/mallory/presence'), { online: true, lastSeen: 1 }));
+  });
+});

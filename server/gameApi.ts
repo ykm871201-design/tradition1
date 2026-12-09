@@ -39,6 +39,15 @@ import {
   sangajiTimeUp,
   type SangajiState,
 } from '../shared/sangajiGame.js';
+import {
+  CLASS_MAX_MEMBERS,
+  defaultGroupSize,
+  groupSizeRange,
+  makeGroups,
+  type ClassGroup,
+  type ClassInfo,
+  type ClassMember,
+} from '../shared/classroom.js';
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -117,14 +126,16 @@ function isOnline(p: Player | undefined, now: number, graceMs: number) {
 /* ------------------------------------------------------------------ */
 /* 방 만들기 / 참가 / 나가기 */
 
-async function allocateCode(roomId: string, now: number): Promise<string> {
+type CodeLink = { roomId?: string; classId?: string; at: number };
+
+async function allocateCode(target: { roomId: string } | { classId: string }, now: number): Promise<string> {
   for (let i = 0; i < 40; i++) {
     const code = String(randomInt(1000, 10000));
     const ref = db().ref(`roomCodes/${code}`);
-    const res = await ref.transaction((cur: { roomId: string; at: number } | null) => {
+    const res = await ref.transaction((cur: CodeLink | null) => {
       // 비어 있거나 아주 오래된 코드만 쓴다
       if (cur && now - (cur.at ?? 0) < ROOM_TTL_MS) return undefined;
-      return { roomId, at: now };
+      return { ...target, at: now };
     });
     if (res.committed) return code;
   }
@@ -156,7 +167,7 @@ async function createRoom(uid: string, body: any) {
   const profile = readProfile(body);
   const now = Date.now();
   const roomId = db().ref('rooms').push().key!;
-  const code = await allocateCode(roomId, now);
+  const code = await allocateCode({ roomId }, now);
   const meta = GAME_META[game];
   const settings = readSettings(game, body.settings);
   let maxPlayers = Number(body.maxPlayers) || meta.defaultMax;
@@ -173,9 +184,10 @@ async function joinRoom(uid: string, body: any) {
   const code = String(body.code ?? '').trim();
   if (!/^\d{4}$/.test(code)) bad('참여 코드는 숫자 4자리예요.');
   const profile = readProfile(body);
-  const link = (await db().ref(`roomCodes/${code}`).get()).val() as { roomId: string } | null;
+  const link = (await db().ref(`roomCodes/${code}`).get()).val() as CodeLink | null;
   if (!link) bad('그런 참여 코드의 방이 없어요. 코드를 다시 확인해 주세요.', 404);
-  const roomId = link.roomId;
+  if (link.classId) return joinClass(uid, link.classId, profile);
+  const roomId = link.roomId ?? '';
   const roomSnap = await db().ref(`rooms/${roomId}`).get();
   if (!roomSnap.exists()) bad('그런 참여 코드의 방이 없어요. 코드를 다시 확인해 주세요.', 404);
   const room = roomSnap.val() as Room;
@@ -257,6 +269,7 @@ async function leaveRoom(uid: string, body: any) {
 async function updateRoom(uid: string, body: any) {
   const roomId = String(body.roomId ?? '');
   const room = await getRoom(roomId);
+  if (room.classId) bad('선생님이 정하는 방이에요.', 403);
   if (room.hostUid !== uid) bad('방장만 바꿀 수 있어요.', 403);
   if (room.status === 'playing') bad('놀이 중에는 바꿀 수 없어요.');
   const players = await getPlayers(roomId);
@@ -299,6 +312,7 @@ function buildState(room: Room, order: string[], now: number): AnyState {
 async function startGame(uid: string, body: any) {
   const roomId = String(body.roomId ?? '');
   const room0 = await getRoom(roomId);
+  if (room0.classId) bad('선생님이 시작하는 방이에요.', 403);
   if (room0.hostUid !== uid) bad('방장만 시작할 수 있어요.', 403);
   const players = await getPlayers(roomId);
   const order = playerOrder(players);
@@ -327,6 +341,7 @@ async function rematch(uid: string, body: any) {
   requireMember(players, uid);
   const now = Date.now();
   await txn<Room>(db().ref(`rooms/${roomId}`), (cur) => {
+    if (cur.classId) bad('선생님이 다음 판을 준비해요.', 403);
     if (cur.status === 'playing') return cur; // 이미 다른 친구가 눌렀거나 놀이 중
     return { ...cur, status: 'waiting', updatedAt: now };
   });
@@ -436,11 +451,23 @@ async function finishGame(roomId: string, room: Room, s: AnyState, now: number) 
     title = winners.length > 1 ? `${winners.map((w) => w.name).join(', ')} 공동 1등!` : `${winners[0]?.name ?? ''} 1등!`;
   }
   const results: Results = { gameNo: room.gameNo, title, rows, at: now };
-  await db().ref().update({
+  const upd: Record<string, unknown> = {
     [`results/${roomId}`]: results,
     [`rooms/${roomId}/status`]: 'finished',
     [`rooms/${roomId}/updatedAt`]: now,
-  });
+  };
+  // 선생님 수업 방의 모둠이면 선생님 화면에 결과를 알린다
+  if (room.classId && room.classGroup !== undefined) {
+    const cls = (await db().ref(`classes/${room.classId}`).get()).val() as ClassInfo | null;
+    if (cls && cls.round === room.classRound && cls.groups?.[room.classGroup]?.roomId === roomId) {
+      const base = `classes/${room.classId}/groups/${room.classGroup}`;
+      upd[`${base}/status`] = 'finished';
+      upd[`${base}/title`] = title;
+      upd[`${base}/rows`] = rows;
+      upd[`classes/${room.classId}/updatedAt`] = now;
+    }
+  }
+  await db().ref().update(upd);
 }
 
 async function claimAction(roomId: string, actionId: string, uid: string, now: number): Promise<boolean> {
@@ -574,6 +601,254 @@ async function tick(uid: string, body: any) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 선생님 수업 방 */
+
+function checkId(id: string, what = '수업 방') {
+  if (!/^[-A-Za-z0-9_]{6,40}$/.test(id ?? '')) bad(`${what} 정보가 올바르지 않아요.`);
+}
+
+async function getClass(classId: string): Promise<ClassInfo> {
+  checkId(classId);
+  const snap = await db().ref(`classes/${classId}`).get();
+  if (!snap.exists()) bad('수업 방이 없어졌어요.', 404);
+  return snap.val() as ClassInfo;
+}
+
+async function requireTeacher(classId: string, uid: string): Promise<ClassInfo> {
+  const cls = await getClass(classId);
+  if (cls.teacherUid !== uid) bad('선생님만 할 수 있어요.', 403);
+  return cls;
+}
+
+async function getMembers(classId: string): Promise<Record<string, ClassMember>> {
+  const all = ((await db().ref(`classMembers/${classId}`).get()).val() ?? {}) as Record<string, ClassMember>;
+  return Object.fromEntries(Object.entries(all).filter(([, m]) => m && typeof m.name === 'string'));
+}
+
+function readGroupSize(game: GameId, raw: unknown, fallback: number): number {
+  const [min, max] = groupSizeRange(game);
+  const n = raw === undefined ? fallback : Number(raw);
+  if (!Number.isInteger(n)) bad('모둠 인원이 올바르지 않아요.');
+  return Math.max(min, Math.min(max, n));
+}
+
+async function createClass(uid: string, body: any) {
+  const game = body.game as GameId;
+  if (!GAME_IDS.includes(game)) bad('놀이를 골라 주세요.');
+  const now = Date.now();
+  const classId = db().ref('classes').push().key!;
+  const code = await allocateCode({ classId }, now);
+  const cls: ClassInfo = {
+    code,
+    game,
+    teacherUid: uid,
+    status: 'gathering',
+    groupSize: readGroupSize(game, body.groupSize, defaultGroupSize(game)),
+    settings: readSettings(game, body.settings),
+    round: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db().ref(`classes/${classId}`).set(cls);
+  if (Math.random() < 0.25) cleanupOldRooms(10).catch(() => undefined);
+  return { classId, code };
+}
+
+async function joinClass(uid: string, classId: string, profile: { name: string; avatar: number }) {
+  const cls = await getClass(classId);
+  if (cls.teacherUid === uid) return { classId, teacher: true };
+  const now = Date.now();
+  const ref = db().ref(`classMembers/${classId}/${uid}`);
+  const existing = (await ref.get()).val() as ClassMember | null;
+  if (existing?.name) {
+    await ref.update({ ...profile, presence: { online: true, lastSeen: now } });
+    return { classId, rejoined: true };
+  }
+  const members = await getMembers(classId);
+  if (Object.keys(members).length >= CLASS_MAX_MEMBERS) bad(`수업 방이 가득 찼어요. (최대 ${CLASS_MAX_MEMBERS}명)`, 409);
+  const member: ClassMember = { ...profile, joinedAt: now, presence: { online: true, lastSeen: now } };
+  await db().ref().update({ [`classMembers/${classId}/${uid}`]: member, [`classes/${classId}/updatedAt`]: now });
+  return { classId };
+}
+
+async function updateClass(uid: string, body: any) {
+  const classId = String(body.classId ?? '');
+  const cls = await requireTeacher(classId, uid);
+  if (cls.status === 'playing') bad('놀이를 멈춘 뒤에 바꿀 수 있어요.');
+  const settings = readSettings(cls.game, body.settings, cls.settings);
+  const groupSize = readGroupSize(cls.game, body.groupSize, cls.groupSize);
+  const regroup = groupSize !== cls.groupSize || !!settings.yutTeam !== !!cls.settings.yutTeam;
+  await db()
+    .ref(`classes/${classId}`)
+    .update({
+      settings,
+      groupSize,
+      updatedAt: Date.now(),
+      // 모둠 크기가 바뀌면 다시 섞어야 한다
+      ...(regroup ? { groups: null, status: 'gathering' } : {}),
+    });
+  return { ok: true, regrouped: regroup };
+}
+
+/** 진행 중인 모둠 방을 닫고 학생들의 배정을 지운다 (multi-path update 용 목록을 채운다) */
+function closeRound(classId: string, cls: ClassInfo, upd: Record<string, unknown>, now: number) {
+  for (const g of cls.groups ?? []) {
+    if (g.roomId && g.status === 'playing') {
+      upd[`rooms/${g.roomId}/status`] = 'closed';
+      upd[`rooms/${g.roomId}/updatedAt`] = now;
+    }
+    for (const m of g.members ?? []) upd[`classMembers/${classId}/${m.uid}/assign`] = null;
+  }
+}
+
+function freshGroups(groups: ClassGroup[]): ClassGroup[] {
+  return groups.map((g) => ({ members: g.members, ...(g.team ? { team: true } : {}), ...(g.solo ? { solo: true } : {}), status: 'ready' as const }));
+}
+
+async function shuffleClass(uid: string, body: any) {
+  const classId = String(body.classId ?? '');
+  const cls = await requireTeacher(classId, uid);
+  const members = await getMembers(classId);
+  const now = Date.now();
+  const here = Object.keys(members).filter((u) => isOnline(members[u] as Player, now, 15_000));
+  if (here.length < 2) bad('접속한 학생이 2명 이상 있어야 모둠을 지을 수 있어요.');
+  const made = makeGroups(here, cls.game, cls.groupSize, !!(cls.game === 'yut' && cls.settings.yutTeam), cryptoRand);
+  const groups: ClassGroup[] = made.map((g) => ({
+    members: g.members.map((u) => ({ uid: u, name: members[u].name, avatar: members[u].avatar })),
+    ...(g.team ? { team: true } : {}),
+    ...(g.solo ? { solo: true } : {}),
+    status: 'ready',
+  }));
+  const upd: Record<string, unknown> = {};
+  if (cls.status === 'playing') closeRound(classId, cls, upd, now);
+  upd[`classes/${classId}/groups`] = groups;
+  upd[`classes/${classId}/status`] = 'grouped';
+  upd[`classes/${classId}/updatedAt`] = now;
+  await db().ref().update(upd);
+  return { ok: true, groups: groups.length };
+}
+
+async function startClass(uid: string, body: any) {
+  const classId = String(body.classId ?? '');
+  const before = await requireTeacher(classId, uid);
+  if (!before.groups?.length) bad('먼저 모둠을 지어 주세요.');
+  const members = await getMembers(classId);
+  const now = Date.now();
+  // 시작 번호를 먼저 올려 두 번 눌러도 섞이지 않게 한다
+  const cls = await txn<ClassInfo>(
+    db().ref(`classes/${classId}`),
+    (cur) => {
+      if (cur.teacherUid !== uid) bad('선생님만 할 수 있어요.', 403);
+      if (!cur.groups?.length) bad('먼저 모둠을 지어 주세요.');
+      return { ...cur, round: (cur.round ?? 0) + 1, status: 'playing', updatedAt: now };
+    },
+    '수업 방이 없어졌어요.',
+  );
+  const round = cls.round;
+  const upd: Record<string, unknown> = {};
+  if (before.status === 'playing') closeRound(classId, before, upd, now);
+  const groups: ClassGroup[] = [];
+  (cls.groups ?? []).forEach((g0, i) => {
+    // 그사이 내보낸 학생은 뺀다
+    const list = (g0.members ?? []).filter((m) => members[m.uid]);
+    const g: ClassGroup = { members: list, status: 'playing' };
+    if (list.length === 0) {
+      groups.push({ ...g, status: 'finished', title: '모둠에 남은 학생이 없어요' });
+      return;
+    }
+    if (list.length === 1) {
+      g.solo = true;
+      upd[`classMembers/${classId}/${list[0].uid}/assign`] = { round, group: i, solo: true };
+      groups.push(g);
+      return;
+    }
+    const team = !!(g0.team && list.length === 4);
+    if (team) g.team = true;
+    const roomId = db().ref('rooms').push().key!;
+    const room: Room = {
+      code: '',
+      game: cls.game,
+      hostUid: list[0].uid,
+      status: 'playing',
+      maxPlayers: list.length,
+      settings: { ...cls.settings, ...(cls.game === 'yut' ? { yutTeam: team } : {}) },
+      createdAt: now,
+      updatedAt: now,
+      gameNo: 1,
+      classId,
+      classGroup: i,
+      classRound: round,
+    };
+    const order = list.map((m) => m.uid);
+    upd[`rooms/${roomId}`] = room;
+    list.forEach((m, k) => {
+      upd[`players/${roomId}/${m.uid}`] = { name: m.name, avatar: m.avatar, joinedAt: now + k } satisfies Player;
+      upd[`classMembers/${classId}/${m.uid}/assign`] = { round, group: i, roomId };
+    });
+    upd[`gameStates/${roomId}`] = buildState(room, order, now);
+    g.roomId = roomId;
+    groups.push(g);
+  });
+  upd[`classes/${classId}/groups`] = groups;
+  await db().ref().update(upd);
+  return { ok: true, round, rooms: groups.filter((g) => g.roomId).length };
+}
+
+async function stopClass(uid: string, body: any) {
+  const classId = String(body.classId ?? '');
+  const cls = await requireTeacher(classId, uid);
+  const now = Date.now();
+  const upd: Record<string, unknown> = {};
+  closeRound(classId, cls, upd, now);
+  upd[`classes/${classId}/groups`] = cls.groups ? freshGroups(cls.groups) : null;
+  upd[`classes/${classId}/status`] = cls.groups?.length ? 'grouped' : 'gathering';
+  upd[`classes/${classId}/updatedAt`] = now;
+  await db().ref().update(upd);
+  return { ok: true };
+}
+
+async function kickMember(uid: string, body: any) {
+  const classId = String(body.classId ?? '');
+  const target = String(body.uid ?? '');
+  const cls = await requireTeacher(classId, uid);
+  const member = (await db().ref(`classMembers/${classId}/${target}`).get()).val() as ClassMember | null;
+  if (!member) return { ok: true };
+  const roomId = cls.status === 'playing' && member.assign?.round === cls.round ? member.assign.roomId : undefined;
+  if (roomId) await leaveRoom(target, { roomId }).catch(() => undefined);
+  const groups = (cls.groups ?? []).map((g) => ({ ...g, members: (g.members ?? []).filter((m) => m.uid !== target) }));
+  await db()
+    .ref()
+    .update({
+      [`classMembers/${classId}/${target}`]: null,
+      [`classes/${classId}/groups`]: cls.groups ? groups : null,
+      [`classes/${classId}/updatedAt`]: Date.now(),
+    });
+  return { ok: true };
+}
+
+async function deleteClass(classId: string, cls: ClassInfo | null) {
+  const upd: Record<string, unknown> = {
+    [`classes/${classId}`]: null,
+    [`classMembers/${classId}`]: null,
+  };
+  if (cls) {
+    for (const g of cls.groups ?? []) if (g.roomId) upd[`rooms/${g.roomId}/status`] = 'closed';
+    if (cls.code) {
+      const link = (await db().ref(`roomCodes/${cls.code}`).get()).val() as CodeLink | null;
+      if (link?.classId === classId) upd[`roomCodes/${cls.code}`] = null;
+    }
+  }
+  await db().ref().update(upd);
+}
+
+async function endClass(uid: string, body: any) {
+  const classId = String(body.classId ?? '');
+  const cls = await requireTeacher(classId, uid);
+  await deleteClass(classId, cls);
+  return { ok: true };
+}
+
+/* ------------------------------------------------------------------ */
 /* 오래된 방 정리 */
 
 export async function cleanupOldRooms(limit = 100): Promise<number> {
@@ -587,6 +862,13 @@ export async function cleanupOldRooms(limit = 100): Promise<number> {
     n++;
   });
   await Promise.all(tasks);
+  // 오래된 수업 방
+  const classes = await db().ref('classes').orderByChild('updatedAt').endAt(cutoff).limitToFirst(limit).get();
+  const ctasks: Promise<void>[] = [];
+  classes.forEach((child) => {
+    ctasks.push(deleteClass(child.key!, child.val() as ClassInfo));
+  });
+  await Promise.all(ctasks);
   // 주인 없는 참여 코드 정리
   const codes = await db().ref('roomCodes').orderByChild('at').endAt(cutoff).limitToFirst(limit).get();
   const upd: Record<string, null> = {};
@@ -619,6 +901,20 @@ export async function handleGameRequest(body: any, idToken: string | undefined):
       return gameAction(uid, body);
     case 'tick':
       return tick(uid, body);
+    case 'createClass':
+      return createClass(uid, body);
+    case 'updateClass':
+      return updateClass(uid, body);
+    case 'shuffleClass':
+      return shuffleClass(uid, body);
+    case 'startClass':
+      return startClass(uid, body);
+    case 'stopClass':
+      return stopClass(uid, body);
+    case 'kickMember':
+      return kickMember(uid, body);
+    case 'endClass':
+      return endClass(uid, body);
     case 'ping':
       return { ok: true, now: Date.now(), id: randomUUID() };
     default:

@@ -3,7 +3,7 @@
  * - 같은 경로는 한 번만 구독한다 (중복 구독 방지, 참조 수를 세어 마지막 사용자가 떠나면 해제)
  * - 서버 시간 차이, 연결 상태, 접속 상태(onDisconnect) 처리
  */
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { onValue, ref, onDisconnect, set, serverTimestamp, type Unsubscribe } from 'firebase/database';
 import { getDb } from './firebase';
 
@@ -15,12 +15,19 @@ interface Entry {
   unsub: Unsubscribe | null;
   snapshot: { value: unknown; loaded: boolean; error: string | null };
   releaseTimer: ReturnType<typeof setTimeout> | null;
+  /** 권한이 없어져 구독이 끊긴 항목 (오류를 화면에 보여 주기 위해 남겨 둔다) */
+  dead: boolean;
 }
 
 const subs = new Map<string, Entry>();
 
 function acquire(path: string): Entry {
   let e = subs.get(path);
+  // 끊긴 구독은 아무도 보고 있지 않을 때 새로 시작한다 (다시 참가한 경우 등)
+  if (e && e.dead && e.listeners.size === 0 && !e.releaseTimer) {
+    subs.delete(path);
+    e = undefined;
+  }
   if (!e) {
     const entry: Entry = {
       value: null,
@@ -30,6 +37,7 @@ function acquire(path: string): Entry {
       unsub: null,
       snapshot: { value: null, loaded: false, error: null },
       releaseTimer: null,
+      dead: false,
     };
     entry.unsub = onValue(
       ref(getDb(), path),
@@ -44,9 +52,9 @@ function acquire(path: string): Entry {
         entry.loaded = true;
         entry.error = err.message;
         entry.snapshot = { value: null, loaded: true, error: err.message };
+        entry.dead = true;
+        entry.unsub = null;
         entry.listeners.forEach((l) => l());
-        // 권한이 없어진 구독은 버린다 (다시 구독할 수 있게)
-        subs.delete(path);
       },
     );
     subs.set(path, entry);
@@ -65,6 +73,7 @@ function release(path: string, e: Entry) {
   e.releaseTimer = setTimeout(() => {
     if (e.listeners.size === 0) {
       e.unsub?.();
+      e.unsub = null;
       if (subs.get(path) === e) subs.delete(path);
     }
   }, 1500);
@@ -73,8 +82,9 @@ function release(path: string, e: Entry) {
 const EMPTY = { value: null, loaded: false, error: null };
 
 export function useDbValue<T>(path: string | null): { value: T | null; loaded: boolean; error: string | null } {
-  const snap = useSyncExternalStore(
-    (cb) => {
+  // 경로가 바뀔 때만 다시 구독한다 (매번 새 함수를 주면 렌더링마다 다시 구독된다)
+  const subscribe = useCallback(
+    (cb: () => void) => {
       if (!path) return () => undefined;
       const e = acquire(path);
       e.listeners.add(cb);
@@ -83,8 +93,9 @@ export function useDbValue<T>(path: string | null): { value: T | null; loaded: b
         release(path, e);
       };
     },
-    () => (path ? (subs.get(path)?.snapshot ?? EMPTY) : EMPTY),
+    [path],
   );
+  const snap = useSyncExternalStore(subscribe, () => (path ? (subs.get(path)?.snapshot ?? EMPTY) : EMPTY));
   return snap as { value: T | null; loaded: boolean; error: string | null };
 }
 
@@ -127,12 +138,12 @@ export function useConnected(active: boolean) {
  * 방에 있는 동안 내 접속 상태를 기록한다.
  * 연결이 끊기면 서버가 onDisconnect 로 online=false 와 마지막 시각을 남긴다.
  */
-export function usePresence(roomId: string | null, uid: string | null, isMember: boolean) {
+export function usePresence(basePath: string | null, uid: string | null, isMember: boolean) {
   useEffect(() => {
-    if (!roomId || !uid || !isMember) return;
+    if (!basePath || !uid || !isMember) return;
     startOffset();
     const db = getDb();
-    const presRef = ref(db, `players/${roomId}/${uid}/presence`);
+    const presRef = ref(db, `${basePath}/${uid}/presence`);
     const unsub = onValue(ref(db, '.info/connected'), async (snap) => {
       if (snap.val() !== true) return;
       try {
@@ -152,5 +163,5 @@ export function usePresence(roomId: string | null, uid: string | null, isMember:
       onDisconnect(presRef).cancel().catch(() => undefined);
       set(presRef, { online: false, lastSeen: serverTimestamp() }).catch(() => undefined);
     };
-  }, [roomId, uid, isMember]);
+  }, [basePath, uid, isMember]);
 }

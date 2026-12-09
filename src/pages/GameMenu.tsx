@@ -13,12 +13,6 @@ const SOLO_LABEL: Record<GameId, [string, string]> = {
   tuho: ['혼자 하기', '점수 도전'],
   sangaji: ['혼자 하기', '퍼즐 15문제'],
 };
-const ONLINE_LABEL: Record<GameId, string> = {
-  yut: '2~4명 개인전 · 2대2 팀전',
-  gonu: '2명이 대결',
-  tuho: '2~4명 점수 대결',
-  sangaji: '2~4명 퍼즐 속도 대결',
-};
 
 export default function GameMenu() {
   const { game } = useParams();
@@ -50,13 +44,13 @@ export default function GameMenu() {
             className="mode-btn online"
             onClick={() => {
               play('click');
-              nav(`/play/${g}/online`);
+              nav('/join');
             }}
             disabled={!onlineConfigured}
           >
-            <span className="mode-emoji">🤝</span>
-            <b>친구와 대결</b>
-            <small>{onlineConfigured ? ONLINE_LABEL[g] : '서버 설정이 필요해요'}</small>
+            <span className="mode-emoji">🏫</span>
+            <b>선생님 방 들어가기</b>
+            <small>{onlineConfigured ? '선생님 QR·참여 코드로 친구와 대결' : '서버 설정이 필요해요'}</small>
           </button>
         </div>
         <button className="btn" onClick={() => setHowto(true)}>

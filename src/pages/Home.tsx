@@ -44,9 +44,11 @@ export default function Home() {
 
       {last && (
         <div className="resume-card">
-          <span>🔔 하던 {GAME_META[last.game as keyof typeof GAME_META]?.name ?? '놀이'} 방이 있어요.</span>
-          <button className="btn primary" onClick={() => nav(`/room/${last.roomId}`)}>
-            방으로 돌아가기
+          <span>
+            🔔 {last.teacher ? '만들어 둔' : '하던'} {GAME_META[last.game as keyof typeof GAME_META]?.name ?? '놀이'} {last.classId ? '수업 방' : '방'}이 있어요.
+          </span>
+          <button className="btn primary" onClick={() => nav(last.classId ? `/class/${last.classId}` : `/room/${last.roomId}`)}>
+            {last.teacher ? '선생님 화면으로' : '방으로 돌아가기'}
           </button>
           <button
             className="btn small"
@@ -78,9 +80,14 @@ export default function Home() {
           </button>
         ))}
       </main>
-      <button className="btn join-shortcut" onClick={() => nav('/join')}>
-        🔢 참여 코드로 친구 방에 들어가기
-      </button>
+      <div className="home-actions">
+        <button className="btn primary big" onClick={() => nav('/join')}>
+          🔢 참여 코드로 선생님 방 들어가기
+        </button>
+        <button className="btn teacher-btn" onClick={() => nav('/teacher')}>
+          👩‍🏫 선생님: 수업 방 만들기
+        </button>
+      </div>
       <footer className="home-foot">회원가입 없이 바로 놀 수 있어요 · 이름, 전화번호 같은 개인정보는 모으지 않아요</footer>
     </div>
   );

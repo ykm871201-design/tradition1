@@ -1,4 +1,5 @@
-/** 대전방: 대기실 → 놀이 → 결과. 새로고침해도 같은 방으로 돌아온다. */
+/** 대전방: 대기실 → 놀이 → 결과. 새로고침해도 같은 방으로 돌아온다.
+ *  선생님 수업 방(classMode)에서는 선생님 화면이 시작·다음 판을 정하므로 다시 하기 버튼이 없다. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { User } from 'firebase/auth';
@@ -14,7 +15,12 @@ import { GonuOnline, SangajiOnline, TuhoOnline, YutOnline, type OnlineProps } fr
 
 export default function RoomPage() {
   const { roomId = '' } = useParams();
+  return <RoomView roomId={roomId} />;
+}
+
+export function RoomView({ roomId, classMode = false }: { roomId: string; classMode?: boolean }) {
   const nav = useNavigate();
+  const [resultHidden, setResultHidden] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const { flash, show } = useFlash(3000);
@@ -39,12 +45,12 @@ export default function RoomPage() {
   const { connected, loaded: connLoaded } = useConnected(!!uid);
   const now = useServerClock(!!uid, 250);
 
-  usePresence(roomId, uid, isMember);
+  usePresence(`players/${roomId}`, uid, isMember);
 
   // 새로고침 뒤 돌아올 수 있게 기억
   useEffect(() => {
-    if (room && isMember) save({ lastRoom: { roomId, game: room.game, at: Date.now() } });
-  }, [room?.game, isMember, roomId]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (room && isMember && !classMode) save({ lastRoom: { roomId, game: room.game, at: Date.now() } });
+  }, [room?.game, isMember, roomId, classMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const gone = uid && (roomQ.error || (roomQ.loaded && !room) || (playersQ.loaded && !playersQ.error && room && !isMember));
   useEffect(() => {
@@ -107,6 +113,13 @@ export default function RoomPage() {
   /* ---------- 화면 ---------- */
   if (authError) return <Center text={authError} />;
   if (!uid || !roomQ.loaded || !playersQ.loaded) return <Center text="방에 들어가는 중…" spinner />;
+  if (gone && classMode)
+    return (
+      <div className="setup-card">
+        <h2>이 놀이는 끝났어요</h2>
+        <p>선생님이 다음 판을 시작하면 자동으로 들어가요.</p>
+      </div>
+    );
   if (gone)
     return (
       <div className="page">
@@ -139,7 +152,7 @@ export default function RoomPage() {
         title={status === 'waiting' ? `${name} · 대기실` : name}
         game={room.game}
         onHome={() => setConfirm('leave')}
-        onRestart={status === 'waiting' ? undefined : () => setConfirm('restart')}
+        onRestart={status === 'waiting' || classMode ? undefined : () => setConfirm('restart')}
         restartDisabled={!isHost}
         restartLabel="처음부터"
       />
@@ -154,7 +167,18 @@ export default function RoomPage() {
           {room.game === 'sangaji' && <SangajiOnline {...props} />}
         </>
       )}
-      {status === 'finished' && results && (
+      {status === 'finished' && results && classMode && !resultHidden && (
+        <DelayedResult delay={room.game === 'yut' ? 1800 : 900}>
+          <ResultScreen
+            title={results.title}
+            rows={Object.values(results.rows ?? {})}
+            myUid={uid}
+            waitingNote="🧑‍🏫 선생님이 다음 판을 시작하면 자동으로 넘어가요. 잠깐 기다려 주세요!"
+            onClose={() => setResultHidden(true)}
+          />
+        </DelayedResult>
+      )}
+      {status === 'finished' && results && !classMode && (
         <DelayedResult delay={room.game === 'yut' ? 1800 : 900}>
           <ResultScreen
             title={results.title}
@@ -169,7 +193,23 @@ export default function RoomPage() {
         </DelayedResult>
       )}
       <Toast text={flash?.text ?? null} kind={flash?.kind} />
-      {confirm === 'leave' && (
+      {confirm === 'leave' && classMode && (
+        <Modal onClose={() => setConfirm(null)}>
+          <div className="confirm">
+            <h2>홈으로 갈까요?</h2>
+            <p>선생님 QR이나 코드로 다시 들어오면 하던 놀이로 돌아와요.</p>
+            <div className="row-btns">
+              <button className="btn" onClick={() => setConfirm(null)}>
+                계속 놀기
+              </button>
+              <button className="btn danger" onClick={() => nav('/')}>
+                홈으로
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {confirm === 'leave' && !classMode && (
         <Modal onClose={() => setConfirm(null)}>
           <div className="confirm">
             <h2>방에서 나갈까요?</h2>

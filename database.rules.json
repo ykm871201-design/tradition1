@@ -3,12 +3,16 @@
     ".read": false,
     ".write": false,
     "roomCodes": {
-      ".indexOn": ["at"],
+      ".indexOn": [
+        "at"
+      ],
       ".read": false,
       ".write": false
     },
     "rooms": {
-      ".indexOn": ["updatedAt"],
+      ".indexOn": [
+        "updatedAt"
+      ],
       "$roomId": {
         ".read": "auth != null && root.child('players').child($roomId).child(auth.uid).child('name').exists()",
         ".write": false
@@ -22,9 +26,15 @@
           "presence": {
             ".write": "auth != null && auth.uid === $uid && newData.exists() && root.child('players').child($roomId).child($uid).child('name').exists()",
             ".validate": "newData.hasChildren(['online', 'lastSeen'])",
-            "online": { ".validate": "newData.isBoolean()" },
-            "lastSeen": { ".validate": "newData.isNumber() && newData.val() <= now + 60000" },
-            "$other": { ".validate": false }
+            "online": {
+              ".validate": "newData.isBoolean()"
+            },
+            "lastSeen": {
+              ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+            },
+            "$other": {
+              ".validate": false
+            }
           }
         }
       }
@@ -44,6 +54,37 @@
     "gameActions": {
       ".read": false,
       ".write": false
+    },
+    "classes": {
+      ".indexOn": [
+        "updatedAt"
+      ],
+      "$classId": {
+        ".read": "auth != null && (data.child('teacherUid').val() === auth.uid || root.child('classMembers').child($classId).child(auth.uid).child('name').exists())",
+        ".write": false
+      }
+    },
+    "classMembers": {
+      "$cid": {
+        ".read": "auth != null && root.child('classes').child($cid).child('teacherUid').val() === auth.uid",
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": false,
+          "presence": {
+            ".write": "auth != null && auth.uid === $uid && newData.exists() && root.child('classMembers').child($cid).child($uid).child('name').exists()",
+            ".validate": "newData.hasChildren(['online', 'lastSeen'])",
+            "online": {
+              ".validate": "newData.isBoolean()"
+            },
+            "lastSeen": {
+              ".validate": "newData.isNumber() && newData.val() <= now + 60000"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        }
+      }
     }
   }
 }

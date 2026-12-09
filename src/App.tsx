@@ -9,6 +9,8 @@ const TuhoSolo = lazy(() => import('./games/tuho/TuhoSolo'));
 const SangajiSolo = lazy(() => import('./games/sangaji/SangajiSolo'));
 const OnlineEntry = lazy(() => import('./pages/OnlineEntry'));
 const RoomPage = lazy(() => import('./pages/RoomPage'));
+const ClassPage = lazy(() => import('./pages/ClassPage'));
+const TeacherHome = lazy(() => import('./pages/TeacherHome'));
 
 function Solo() {
   const { game } = useParams();
@@ -42,9 +44,11 @@ export default function App() {
           <Route path="/" element={<Home />} />
           <Route path="/play/:game" element={<GameMenu />} />
           <Route path="/play/:game/solo" element={<Solo />} />
-          <Route path="/play/:game/online" element={<OnlineEntry />} />
+          <Route path="/play/:game/online" element={<Navigate to="/join" replace />} />
           <Route path="/join" element={<OnlineEntry />} />
           <Route path="/room/:roomId" element={<RoomPage />} />
+          <Route path="/class/:classId" element={<ClassPage />} />
+          <Route path="/teacher" element={<TeacherHome />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>

@@ -1,7 +1,7 @@
-/** 친구와 대결: 방 만들기 / 방 참가하기 */
+/** 학생: 선생님 수업 방(또는 친구 방)에 참여 코드로 들어가기. QR코드는 /join?code=1234 로 연결된다. */
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { GAME_IDS, GAME_META, cleanName, type GameId } from '../../shared/rooms';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { cleanName } from '../../shared/rooms';
 import { TopBar } from '../components/ui';
 import { ProfilePicker } from '../components/ProfilePicker';
 import { getSaved, save } from '../lib/storage';
@@ -11,15 +11,13 @@ import { onlineConfigured } from '../lib/config';
 import { play } from '../lib/sound';
 
 export default function OnlineEntry() {
-  const { game } = useParams();
   const [params] = useSearchParams();
   const nav = useNavigate();
-  const g = GAME_IDS.includes(game as GameId) ? (game as GameId) : null;
   const saved = getSaved();
-  const [mode, setMode] = useState<'create' | 'join'>(g && !params.get('code') ? 'create' : 'join');
   const [name, setName] = useState(saved.name);
   const [avatar, setAvatar] = useState(saved.avatar);
   const [code, setCode] = useState((params.get('code') ?? '').replace(/\D/g, '').slice(0, 4));
+  const fromQr = /^\d{4}$/.test(params.get('code') ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,16 +30,14 @@ export default function OnlineEntry() {
     setError(null);
     const n = cleanName(name);
     if (!n) return setError('닉네임을 입력해 주세요.');
-    if (mode === 'join' && !/^\d{4}$/.test(code)) return setError('참여 코드 숫자 4자리를 입력해 주세요.');
+    if (!/^\d{4}$/.test(code)) return setError('참여 코드 숫자 4자리를 입력해 주세요.');
     save({ name: n, avatar });
     setBusy(true);
     play('click');
     try {
-      const out =
-        mode === 'create'
-          ? await callApi<{ roomId: string }>({ op: 'createRoom', game: g, name: n, avatar })
-          : await callApi<{ roomId: string }>({ op: 'joinRoom', code, name: n, avatar });
-      nav(`/room/${out.roomId}`, { replace: true });
+      const out = await callApi<{ roomId?: string; classId?: string }>({ op: 'joinRoom', code, name: n, avatar });
+      if (out.classId) nav(`/class/${out.classId}`, { replace: true });
+      else nav(`/room/${out.roomId}`, { replace: true });
     } catch (e: any) {
       play('wrong');
       setError(e.message ?? '문제가 생겼어요.');
@@ -53,10 +49,10 @@ export default function OnlineEntry() {
   if (!onlineConfigured) {
     return (
       <div className="page">
-        <TopBar title="친구와 대결" />
+        <TopBar title="선생님 방 들어가기" />
         <div className="setup-card">
           <h2>아직 친구와 대결 기능이 준비되지 않았어요</h2>
-          <p>선생님께 Firebase 설정을 부탁해 주세요. 혼자 하기는 지금 바로 할 수 있어요!</p>
+          <p>혼자 하기는 지금 바로 할 수 있어요!</p>
         </div>
       </div>
     );
@@ -64,21 +60,15 @@ export default function OnlineEntry() {
 
   return (
     <div className="page">
-      <TopBar title={g ? `${GAME_META[g].name} · 친구와 대결` : '친구 방에 들어가기'} game={g ?? undefined} />
+      <TopBar title="선생님 방 들어가기" />
       <div className="setup-card">
-        {g && (
-          <div className="tabs">
-            <button className={'tab' + (mode === 'create' ? ' on' : '')} onClick={() => setMode('create')}>
-              🏠 방 만들기
-            </button>
-            <button className={'tab' + (mode === 'join' ? ' on' : '')} onClick={() => setMode('join')}>
-              🚪 방 참가하기
-            </button>
-          </div>
-        )}
-        {mode === 'join' && (
+        {fromQr ? (
+          <p className="qr-welcome">
+            📷 참여 코드 <b>{code}</b> 방이에요. 별명과 캐릭터를 고르고 들어가요!
+          </p>
+        ) : (
           <label className="field">
-            <span className="field-label">참여 코드 (숫자 4자리)</span>
+            <span className="field-label">참여 코드 (선생님 화면의 숫자 4자리)</span>
             <input
               className="code-input"
               inputMode="numeric"
@@ -94,7 +84,7 @@ export default function OnlineEntry() {
         <ProfilePicker name={name} avatar={avatar} onName={setName} onAvatar={setAvatar} />
         {error && <p className="error-text">⚠️ {error}</p>}
         <button className="btn primary huge" onClick={submit} disabled={busy}>
-          {busy ? '잠깐만요…' : mode === 'create' ? '방 만들기!' : '들어가기!'}
+          {busy ? '잠깐만요…' : '들어가기!'}
         </button>
       </div>
     </div>

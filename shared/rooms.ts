@@ -17,7 +17,7 @@ export interface RoomSettings {
   gonuVariant?: GonuVariant;
 }
 
-export type RoomStatus = 'waiting' | 'playing' | 'finished';
+export type RoomStatus = 'waiting' | 'playing' | 'finished' | 'closed';
 
 export interface Room {
   code: string;
@@ -29,6 +29,10 @@ export interface Room {
   createdAt: number;
   updatedAt: number;
   gameNo: number;
+  /** 선생님 수업 방에서 만든 모둠 방이면 교실 정보 */
+  classId?: string;
+  classGroup?: number;
+  classRound?: number;
 }
 
 export interface Presence {

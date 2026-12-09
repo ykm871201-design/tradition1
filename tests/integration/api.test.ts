@@ -268,3 +268,126 @@ describe('정리', () => {
     expect((await db().ref(`players/${roomId}`).get()).val()).toBeNull();
   });
 });
+
+describe('선생님 수업 방', () => {
+  const cls = async (id: string) => (await db().ref(`classes/${id}`).get()).val();
+  const member = async (id: string, uid: string) => (await db().ref(`classMembers/${id}/${uid}`).get()).val();
+
+  it('QR 코드로 들어오고, 랜덤 모둠, 한꺼번에 시작, 결과가 선생님 화면에 모인다', async () => {
+    const teacher = await anonUser();
+    const { classId, code } = await call(teacher, { op: 'createClass', game: 'tuho', groupSize: 4 });
+    expect(code).toMatch(/^\d{4}$/);
+    const students = await Promise.all(Array.from({ length: 10 }, () => anonUser()));
+    // 30명이 한꺼번에 QR을 찍는 상황처럼 동시에 들어온다
+    const joined = await Promise.all(students.map((s, i) => call(s, { op: 'joinRoom', code, name: `학생${i}`, avatar: i % 8 })));
+    expect(joined.every((j) => j.classId === classId)).toBe(true);
+    expect(Object.keys((await db().ref(`classMembers/${classId}`).get()).val())).toHaveLength(10);
+
+    // 학생은 선생님 기능을 쓸 수 없다
+    await expectErr(call(students[0], { op: 'shuffleClass', classId }), /선생님만/);
+    await expectErr(call(students[0], { op: 'startClass', classId }), /선생님만/);
+    await expectErr(call(teacher, { op: 'startClass', classId }), /모둠을 지어/);
+
+    await call(teacher, { op: 'shuffleClass', classId });
+    let c = await cls(classId);
+    expect(c.status).toBe('grouped');
+    expect(c.groups.map((g: any) => g.members.length).sort()).toEqual([3, 3, 4]);
+
+    const out = await call(teacher, { op: 'startClass', classId });
+    expect(out.rooms).toBe(3);
+    c = await cls(classId);
+    expect(c.status).toBe('playing');
+    for (const g of c.groups) {
+      const r = await room(g.roomId);
+      expect(r.status).toBe('playing');
+      expect(r.classId).toBe(classId);
+      for (const m of g.members) expect((await member(classId, m.uid)).assign).toMatchObject({ round: c.round, roomId: g.roomId });
+    }
+    // 모둠 방은 학생이 다시 시작·대기실로 바꿀 수 없다
+    const g0 = c.groups[0];
+    const s0 = students.find((s) => s.uid === g0.members[0].uid)!;
+    await expectErr(call(s0, { op: 'startGame', roomId: g0.roomId, restart: true }), /선생님/);
+    await expectErr(call(s0, { op: 'rematch', roomId: g0.roomId }), /선생님/);
+
+    // 첫 모둠이 놀이를 끝내면 선생님 화면에 결과가 올라간다
+    await db().ref(`gameStates/${g0.roomId}`).update({ startAt: Date.now() - 1000 });
+    for (const m of g0.members) {
+      const s = students.find((x) => x.uid === m.uid)!;
+      for (let i = 0; i < 10; i++) await call(s, { op: 'action', roomId: g0.roomId, actionId: aid(), type: 'throw', index: i, angle: 45, power: 0.5 });
+    }
+    c = await cls(classId);
+    expect(c.groups[0].status).toBe('finished');
+    expect(c.groups[0].title).toMatch(/1등/);
+    expect(c.groups[0].rows).toHaveLength(g0.members.length);
+
+    // 놀이 중에 새로 온 학생은 다음 판을 기다린다
+    const late = await anonUser();
+    await call(late, { op: 'joinRoom', code, name: '늦은친구', avatar: 0 });
+    expect((await member(classId, late.uid)).assign ?? null).toBeNull();
+
+    // 같은 모둠으로 새 판: 이전 방은 닫힌다
+    const oldRoom = c.groups[1].roomId;
+    await call(teacher, { op: 'startClass', classId });
+    expect((await room(oldRoom)).status).toBe('closed');
+    const c2 = await cls(classId);
+    expect(c2.round).toBe(c.round + 1);
+    expect(c2.groups[1].roomId).not.toBe(oldRoom);
+    const s1 = students.find((s) => s.uid === c.groups[1].members[0].uid)!;
+    await expectErr(call(s1, { op: 'action', roomId: oldRoom, actionId: aid(), type: 'throw', index: 0, angle: 45, power: 0.5 }), /놀이 중이 아니에요/);
+
+    // 멈추기: 학생 배정이 지워지고 대기 화면으로
+    await call(teacher, { op: 'stopClass', classId });
+    const c3 = await cls(classId);
+    expect(c3.status).toBe('grouped');
+    expect((await member(classId, s1.uid)).assign ?? null).toBeNull();
+    expect((await room(c2.groups[1].roomId)).status).toBe('closed');
+
+    // 다시 섞으면 늦게 온 친구도 들어간다
+    await call(teacher, { op: 'shuffleClass', classId });
+    const c4 = await cls(classId);
+    expect(c4.groups.flatMap((g: any) => g.members.map((m: any) => m.uid))).toContain(late.uid);
+
+    // 내보내기
+    await call(teacher, { op: 'kickMember', classId, uid: late.uid });
+    expect(await member(classId, late.uid)).toBeNull();
+    expect((await cls(classId)).groups.flatMap((g: any) => g.members.map((m: any) => m.uid))).not.toContain(late.uid);
+
+    // 수업 끝내기: 수업 방과 코드가 지워진다
+    await call(teacher, { op: 'endClass', classId });
+    expect(await cls(classId)).toBeNull();
+    await expectErr(call(late, { op: 'joinRoom', code, name: '늦은친구', avatar: 0 }), /코드/);
+  });
+
+  it('고누는 2명씩 짝, 홀수면 1명은 컴퓨터와 연습', async () => {
+    const teacher = await anonUser();
+    const { classId, code } = await call(teacher, { op: 'createClass', game: 'gonu', settings: { gonuVariant: 'hobak' } });
+    const students = await Promise.all(Array.from({ length: 5 }, () => anonUser()));
+    for (const [i, s] of students.entries()) await call(s, { op: 'joinRoom', code, name: `학생${i}`, avatar: 1 });
+    await call(teacher, { op: 'shuffleClass', classId });
+    await call(teacher, { op: 'startClass', classId });
+    const c = await cls(classId);
+    expect(c.groups.filter((g: any) => g.roomId)).toHaveLength(2);
+    const solo = c.groups.find((g: any) => g.solo);
+    expect(solo.members).toHaveLength(1);
+    expect((await member(classId, solo.members[0].uid)).assign).toMatchObject({ solo: true });
+    const st = await state(c.groups[0].roomId);
+    expect(st.variant).toBe('hobak');
+  });
+
+  it('윷놀이 팀전 설정과 모둠 인원 바꾸기', async () => {
+    const teacher = await anonUser();
+    const { classId, code } = await call(teacher, { op: 'createClass', game: 'yut' });
+    const students = await Promise.all(Array.from({ length: 6 }, () => anonUser()));
+    await Promise.all(students.map((s, i) => call(s, { op: 'joinRoom', code, name: `학생${i}`, avatar: 2 })));
+    await call(teacher, { op: 'updateClass', classId, settings: { yutTeam: true, yutPieces: 4 } });
+    await call(teacher, { op: 'shuffleClass', classId });
+    await call(teacher, { op: 'startClass', classId });
+    const c = await cls(classId);
+    const teamG = c.groups.find((g: any) => g.team);
+    expect(teamG.members).toHaveLength(4);
+    const st = await state(teamG.roomId);
+    expect(st.team).toBe(true);
+    expect(st.pieces[0]).toHaveLength(4);
+    await expectErr(call(teacher, { op: 'updateClass', classId, groupSize: 3 }), /멈춘 뒤/);
+  });
+});

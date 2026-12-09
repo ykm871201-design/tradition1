@@ -5,7 +5,8 @@ interface Saved {
   name: string;
   avatar: number;
   sound: boolean;
-  lastRoom?: { roomId: string; game: string; at: number } | null;
+  /** 하던 방: 일반 방이면 roomId, 선생님 수업 방이면 classId */
+  lastRoom?: { roomId?: string; classId?: string; teacher?: boolean; game: string; at: number } | null;
   best?: Record<string, number>;
   cleared?: Record<string, boolean>;
 }

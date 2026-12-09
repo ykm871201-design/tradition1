@@ -27,16 +27,21 @@ export function ResultScreen({
   rematchNote,
   extraButton,
   onExit,
+  waitingNote,
+  onClose,
 }: {
   title: string;
   rows: ResultRowView[];
   myUid?: string;
-  onRematch: () => void;
+  onRematch?: () => void;
   rematchLabel?: string;
   rematchDisabled?: boolean;
   rematchNote?: string;
   extraButton?: { label: string; onClick: () => void };
   onExit?: () => void | Promise<void>;
+  /** 선생님 수업 방: 다시 하기·나가기 대신 안내만 보여 준다 */
+  waitingNote?: string;
+  onClose?: () => void;
 }) {
   const nav = useNavigate();
   const [cheer] = useState(() => CHEERS[Math.floor(Math.random() * CHEERS.length)]);
@@ -65,23 +70,33 @@ export function ResultScreen({
         </ol>
         <p className="cheer">💬 {cheer}</p>
         <div className="result-buttons">
-          <button className="btn primary big" onClick={onRematch} disabled={rematchDisabled}>
-            🔁 {rematchLabel}
-          </button>
-          {rematchNote && <p className="note">{rematchNote}</p>}
+          {waitingNote && <p className="waiting-note">{waitingNote}</p>}
+          {onRematch && (
+            <button className="btn primary big" onClick={onRematch} disabled={rematchDisabled}>
+              🔁 {rematchLabel}
+            </button>
+          )}
+          {onRematch && rematchNote && <p className="note">{rematchNote}</p>}
           {extraButton && (
             <button className="btn" onClick={extraButton.onClick}>
               {extraButton.label}
             </button>
           )}
-          <div className="row-btns">
-            <button className="btn" onClick={async () => { await onExit?.(); nav('/#games'); }}>
-              🎲 다른 전통놀이 선택
+          {onClose && (
+            <button className="btn" onClick={onClose}>
+              👀 놀이판 다시 보기
             </button>
-            <button className="btn" onClick={async () => { await onExit?.(); nav('/'); }}>
-              🏠 홈으로
-            </button>
-          </div>
+          )}
+          {!waitingNote && (
+            <div className="row-btns">
+              <button className="btn" onClick={async () => { await onExit?.(); nav('/#games'); }}>
+                🎲 다른 전통놀이 선택
+              </button>
+              <button className="btn" onClick={async () => { await onExit?.(); nav('/'); }}>
+                🏠 홈으로
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
