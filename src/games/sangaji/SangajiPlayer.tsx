@@ -177,12 +177,17 @@ export function SangajiPlayer({ puzzle, disabled, onSolved, onMessage, showHint 
     const y1 = s.y1 + (s.y2 - s.y1) * shrink + dy;
     const x2 = s.x2 - (s.x2 - s.x1) * shrink + dx;
     const y2 = s.y2 - (s.y2 - s.y1) * shrink + dy;
+    const mx = (X(x1) + X(x2)) / 2;
+    const my = (Y(y1) + Y(y2)) / 2;
     return (
       <g key={key} data-id={key} className={cls} {...handlers}>
         <line x1={X(x1)} y1={Y(y1)} x2={X(x2)} y2={Y(y2)} className="stick-hit" />
-        <line x1={X(x1) + 3} y1={Y(y1) + 4} x2={X(x2) + 3} y2={Y(y2) + 4} className="stick-shadow" />
+        <line x1={X(x1) + 3.5} y1={Y(y1) + 5} x2={X(x2) + 3.5} y2={Y(y2) + 5} className="stick-shadow" />
+        <line x1={X(x1)} y1={Y(y1)} x2={X(x2)} y2={Y(y2)} className="stick-outline" />
         <line x1={X(x1)} y1={Y(y1)} x2={X(x2)} y2={Y(y2)} className="stick-body" />
+        <line x1={X(x1)} y1={Y(y1) - 1.5} x2={X(x2)} y2={Y(y2) - 1.5} className="stick-highlight" />
         <line x1={X(x1)} y1={Y(y1)} x2={X(x2)} y2={Y(y2)} className="stick-grain" />
+        <circle cx={mx} cy={my} r={2.2} className="stick-node" />
       </g>
     );
   };

@@ -46,6 +46,9 @@ body {
 button {
   font-family: inherit;
   color: inherit;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 h1,
 h2,
@@ -64,7 +67,7 @@ h3 {
 .page {
   min-height: 100vh;
   min-height: 100dvh;
-  padding: 0 0 24px;
+  padding: 0 env(safe-area-inset-right) max(24px, env(safe-area-inset-bottom)) env(safe-area-inset-left);
 }
 
 /* ---------- 버튼 ---------- */
@@ -291,8 +294,10 @@ h3 {
   transition: transform 0.15s;
   touch-action: manipulation;
 }
-.game-card:hover {
-  transform: translateY(-3px) rotate(-0.4deg);
+@media (hover: hover) {
+  .game-card:hover {
+    transform: translateY(-3px) rotate(-0.4deg);
+  }
 }
 .game-card:active {
   transform: translateY(4px);
@@ -300,7 +305,9 @@ h3 {
 }
 .game-card .card-art {
   border-radius: 18px;
-  padding: 8px;
+  padding: 6px;
+  overflow: hidden;
+  box-shadow: inset 0 2px 6px rgba(94, 58, 23, 0.08);
 }
 .g-yut .card-art {
   background: #fde8c4;
@@ -1049,6 +1056,11 @@ h3 {
   gap: 10px;
   box-shadow: var(--shadow);
 }
+.throw-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
 .sticks {
   background: radial-gradient(ellipse at center, #f3dcae, #e3c48c);
   border-radius: 16px;
@@ -1130,7 +1142,7 @@ h3 {
 .gonu-stone.clickable {
   cursor: pointer;
 }
-.gonu-stone.selected circle:nth-child(2) {
+.gonu-stone.selected .stone-main {
   stroke: var(--yellow);
   stroke-width: 7;
 }
@@ -1212,13 +1224,19 @@ h3 {
   border-radius: 24px;
   overflow: hidden;
   box-shadow: var(--shadow);
+  touch-action: none;
+  overscroll-behavior: contain;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .tuho-svg {
   width: 100%;
   display: block;
   touch-action: none;
   user-select: none;
-  max-height: calc(100dvh - 230px);
+  -webkit-user-select: none;
+  max-height: calc(100dvh - 220px);
 }
 .tuho-field.ready .tuho-svg {
   cursor: crosshair;
@@ -1227,18 +1245,36 @@ h3 {
   transition: transform 0.6s cubic-bezier(0.3, 1.2, 0.5, 1);
 }
 .field-label {
-  font-size: 18px;
-  fill: #8a6a3a;
+  font-size: 16px;
+  fill: #6b461c;
   font-family: var(--font);
 }
 .tuho-gauge {
   display: flex;
-  gap: 12px;
+  gap: 10px 14px;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  padding: 8px;
-  min-height: 50px;
+  padding: 10px 14px;
+  min-height: 52px;
   font-size: 1.1rem;
+  background: linear-gradient(180deg, #fffaf0, #f7ebd2);
+  border-top: 2px solid var(--hanji-2);
+}
+.gauge-label {
+  color: var(--wood-dark);
+}
+.gauge-pct {
+  min-width: 48px;
+  color: var(--red);
+}
+.gauge-angle {
+  background: #fff;
+  border: 2px solid var(--wood-light);
+  border-radius: 999px;
+  padding: 2px 10px;
+  color: var(--wood-dark);
+  font-size: 1rem;
 }
 .gauge {
   width: 180px;
@@ -1464,34 +1500,54 @@ h3 {
 }
 .stick-hit {
   stroke: transparent;
-  stroke-width: 46;
+  stroke-width: 54;
   stroke-linecap: round;
 }
 .stick-shadow {
-  stroke: rgba(0, 0, 0, 0.35);
-  stroke-width: 16;
+  stroke: rgba(0, 0, 0, 0.36);
+  stroke-width: 18;
+  stroke-linecap: round;
+}
+.stick-outline {
+  stroke: #6b3e17;
+  stroke-width: 19;
   stroke-linecap: round;
 }
 .stick-body {
-  stroke: #e9c48a;
-  stroke-width: 15;
+  stroke: #f0cc8f;
+  stroke-width: 14.5;
   stroke-linecap: round;
+}
+.stick-highlight {
+  stroke: #fff3d2;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  opacity: 0.72;
 }
 .stick-grain {
-  stroke: #c99858;
-  stroke-width: 3;
+  stroke: #c6914c;
+  stroke-width: 2.6;
   stroke-linecap: round;
-  stroke-dasharray: 18 9;
+  stroke-dasharray: 18 11;
+  opacity: 0.8;
+}
+.stick-node {
+  fill: #9b642c;
+  opacity: 0.55;
+  pointer-events: none;
 }
 .stick.moved .stick-body {
-  stroke: #f5d9a6;
+  stroke: #f7dfa9;
 }
 .stick.selected .stick-body {
   stroke: #ffe36e;
 }
+.stick.selected .stick-outline {
+  stroke: #a66a00;
+}
 .stick.selected .stick-shadow {
-  stroke: rgba(255, 230, 80, 0.7);
-  stroke-width: 26;
+  stroke: rgba(255, 230, 80, 0.75);
+  stroke-width: 28;
 }
 .stick.dragging {
   cursor: grabbing;
@@ -1606,7 +1662,7 @@ h3 {
   margin: 16px auto 0;
   padding: 0 12px;
 }
-@media (max-width: 760px) {
+@media (max-width: 860px) {
   .lobby {
     grid-template-columns: 1fr;
     grid-template-areas: 'code' 'players' 'settings' 'actions';
@@ -1844,7 +1900,7 @@ h3 {
   grid-template-areas: 'code control' 'code groups' 'students students' 'settings settings' 'end end';
   grid-template-rows: auto 1fr auto auto auto;
 }
-@media (max-width: 760px) {
+@media (max-width: 860px) {
   .class-dash,
   .class-dash.is-playing {
     grid-template-columns: 1fr;
@@ -1922,9 +1978,11 @@ h3 {
   cursor: pointer;
   font-size: 0.9rem;
 }
-.kick:hover {
-  background: #fde3df;
-  color: var(--red);
+@media (hover: hover) {
+  .kick:hover {
+    background: #fde3df;
+    color: var(--red);
+  }
 }
 .class-control {
   grid-area: control;
@@ -2134,6 +2192,269 @@ h3 {
   border-radius: 14px;
   padding: 12px;
   font-size: 1.15rem;
+}
+
+/* ---------- 태블릿 최적화 (가로·세로 화면 및 터치 사용성) ---------- */
+@media (pointer: coarse) {
+  .btn.small {
+    min-height: 48px;
+    padding: 8px 14px;
+  }
+  .chip {
+    min-height: 50px;
+    padding: 8px 16px;
+  }
+  .seg button {
+    min-height: 52px;
+    padding: 8px 16px;
+  }
+  .kick {
+    width: 36px;
+    height: 36px;
+    font-size: 1rem;
+  }
+  .avatar-choice {
+    min-height: 98px;
+    padding: 10px 6px;
+  }
+}
+
+/* 태블릿 가로 화면 (예: iPad 1024x768, 1180x820, Galaxy Tab 1280x800) */
+@media (min-width: 768px) and (max-width: 1366px) and (orientation: landscape) {
+  .page {
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+  .topbar {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .topbar .icon-btn {
+    min-height: 52px;
+    min-width: 58px;
+    font-size: 1.35rem;
+  }
+
+  /* 홈: 스크롤 없이 4가지 놀이와 입장 버튼이 한눈에 들어오도록 */
+  .hero {
+    padding: 36px 20px 12px;
+  }
+  .roof {
+    height: 30px;
+  }
+  .logo {
+    font-size: clamp(2rem, 4.4vw, 3.1rem);
+  }
+  .hero-sub {
+    font-size: clamp(0.95rem, 1.8vw, 1.15rem);
+  }
+  .dancheong {
+    height: 10px;
+    margin: 12px -20px -12px;
+  }
+  .game-grid {
+    margin-top: 14px;
+    gap: 14px;
+    max-width: 1040px;
+  }
+  .game-card {
+    padding: 10px 12px 12px;
+    border-radius: 24px;
+  }
+  .game-art {
+    max-height: clamp(104px, 19dvh, 178px);
+  }
+  .game-card h2 {
+    font-size: clamp(1.35rem, 2.5vw, 1.85rem);
+    margin: 6px 0 2px;
+  }
+  .game-card p {
+    font-size: clamp(0.88rem, 1.5vw, 1rem);
+  }
+  .home-actions {
+    margin-top: 14px;
+  }
+  .home-foot {
+    margin-top: 12px;
+  }
+
+  /* 윷놀이·고누: 판과 조작부가 한 화면에 딱 맞게 */
+  .yut-layout,
+  .gonu-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 370px);
+    gap: 14px;
+    margin-top: 10px;
+    padding: 0 16px;
+    align-items: center;
+  }
+  .board-wrap {
+    max-width: min(100%, calc(100dvh - 102px));
+  }
+  .gonu-layout .board-wrap {
+    max-width: min(100%, calc((100dvh - 104px) * 0.78), 540px);
+  }
+  .side-panel {
+    gap: 8px;
+  }
+  .player-card {
+    padding: 6px 10px;
+  }
+  .tray {
+    margin-top: 4px;
+  }
+  .tray-svg {
+    height: 36px;
+  }
+  .throw-area {
+    padding: 10px;
+    gap: 7px;
+  }
+  .sticks svg {
+    max-height: clamp(84px, 14dvh, 126px);
+  }
+  .throw-btn.btn.huge {
+    min-height: 60px;
+    font-size: 1.4rem;
+  }
+
+  /* 투호: 드래그 영역 최대화 + 온라인 점수판 균형 */
+  .tuho-layout {
+    margin-top: 8px;
+    padding: 0 16px;
+  }
+  .tuho-hud {
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .hud-box {
+    padding: 4px 14px;
+  }
+  .hud-box b {
+    font-size: 1.55rem;
+  }
+  .tuho-main {
+    grid-template-columns: minmax(0, 1fr) 248px;
+    align-items: start;
+  }
+  .tuho-svg {
+    max-height: calc(100dvh - 196px);
+  }
+  .tuho-gauge {
+    min-height: 46px;
+    padding: 7px 12px;
+  }
+
+  /* 산가지: 문제 카드와 퍼즐판이 한 화면에 깔끔하게 */
+  .sangaji-layout {
+    margin-top: 8px;
+    padding: 0 16px;
+  }
+  .question-card {
+    padding: 8px 14px;
+    margin-bottom: 8px;
+  }
+  .sangaji-svg {
+    max-height: calc(100dvh - 255px);
+  }
+  .sangaji-online-main {
+    grid-template-columns: minmax(0, 1fr) 248px;
+  }
+
+  /* 설정·메뉴 카드 */
+  .setup-card,
+  .menu-card {
+    margin: 14px auto;
+    padding: 18px 24px;
+  }
+  .menu-art {
+    max-width: 280px;
+  }
+}
+
+/* 태블릿 세로 화면 (예: iPad 768x1024, 820x1180, Galaxy Tab 800x1280) */
+@media (min-width: 600px) and (max-width: 1024px) and (orientation: portrait) {
+  .game-grid {
+    gap: 18px;
+    padding: 0 22px;
+  }
+  .game-card {
+    padding: 14px 14px 16px;
+  }
+  .game-art {
+    max-height: 200px;
+  }
+
+  /* 윷놀이 세로 태블릿: 상단에 윷판, 하단에 2열 플레이어 + 가로형 윷 던지기 영역 */
+  .yut-layout {
+    gap: 12px;
+    padding: 0 18px;
+  }
+  .yut-layout .board-wrap {
+    max-width: min(92vw, calc(100dvh - 410px), 560px);
+  }
+  .yut-layout .throw-area {
+    display: grid;
+    grid-template-columns: 185px minmax(0, 1fr);
+    align-items: center;
+    gap: 14px;
+  }
+  .yut-layout .throw-controls {
+    gap: 8px;
+  }
+  .yut-layout .sticks svg {
+    max-height: 132px;
+  }
+  .yut-layout .throw-status {
+    text-align: left;
+  }
+  .yut-layout .pending {
+    justify-content: flex-start;
+  }
+  .yut-layout .hint-line {
+    text-align: left;
+  }
+
+  /* 고누 세로 태블릿: 보드와 2열 플레이어·안내가 한 화면에 */
+  .gonu-layout {
+    gap: 12px;
+    padding: 0 18px;
+  }
+  .gonu-layout .board-wrap {
+    max-width: min(86vw, calc((100dvh - 300px) * 0.8), 520px);
+  }
+  .gonu-layout .players-list {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  /* 투호·산가지 세로 태블릿: 온라인 점수판 2열 정렬 */
+  .tuho-layout,
+  .sangaji-layout {
+    padding: 0 18px;
+  }
+  .tuho-svg {
+    max-height: calc(100dvh - 300px);
+  }
+  .scoreboard ol {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .sangaji-svg {
+    max-height: calc(100dvh - 340px);
+  }
+
+  /* 선생님 화면·대기실 세로 태블릿 여백 */
+  .lobby,
+  .class-dash {
+    padding: 0 18px;
+  }
+  .teacher-games {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .puzzle-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -83,15 +83,45 @@ export function GonuView({ state, names, avatars, mySeat, myTurn, busy, onMove }
     <div className="gonu-layout">
       <div className="board-wrap">
         <svg viewBox={`0 0 ${W} ${H}`} className="gonu-board" role="img" aria-label={b.name + ' 판'}>
-          <rect x={4} y={4} width={W - 8} height={H - 8} rx={22} fill="#e9c891" stroke="#8a5a2b" strokeWidth={6} />
-          <rect x={14} y={14} width={W - 28} height={H - 28} rx={16} fill="none" stroke="#d6ae6e" strokeWidth={2} strokeDasharray="6 6" />
+          <defs>
+            <linearGradient id="gonuWood" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#f2d59f" />
+              <stop offset="52%" stopColor="#e6c07f" />
+              <stop offset="100%" stopColor="#d4a55c" />
+            </linearGradient>
+            <radialGradient id="gonuWell" cx="38%" cy="32%" r="68%">
+              <stop offset="0%" stopColor="#9edcf9" />
+              <stop offset="65%" stopColor="#4f9ece" />
+              <stop offset="100%" stopColor="#2c6f9c" />
+            </radialGradient>
+            <radialGradient id="stone0" cx="32%" cy="28%" r="70%">
+              <stop offset="0%" stopColor="#7aa9f5" />
+              <stop offset="62%" stopColor="#3c6bc4" />
+              <stop offset="100%" stopColor="#204082" />
+            </radialGradient>
+            <radialGradient id="stone1" cx="32%" cy="28%" r="70%">
+              <stop offset="0%" stopColor="#f88276" />
+              <stop offset="62%" stopColor="#d1453b" />
+              <stop offset="100%" stopColor="#8c231c" />
+            </radialGradient>
+          </defs>
+          <rect x={4} y={4} width={W - 8} height={H - 8} rx={24} fill="url(#gonuWood)" stroke="#7a4c21" strokeWidth={7} />
+          <rect x={14} y={14} width={W - 28} height={H - 28} rx={16} fill="none" stroke="#c3934f" strokeWidth={2.2} strokeDasharray="7 5" opacity={0.85} />
           {b.arcs.map(([a, c], i) => (
-            <path key={'a' + i} d={arcPath(a, c)} fill="none" stroke="#6b3f17" strokeWidth={6} strokeLinecap="round" />
+            <g key={'a' + i}>
+              <path d={arcPath(a, c)} fill="none" stroke="#fae6be" strokeWidth={9} strokeLinecap="round" opacity={0.5} />
+              <path d={arcPath(a, c)} fill="none" stroke="#6b3f17" strokeWidth={6} strokeLinecap="round" />
+            </g>
           ))}
           {b.lines.map(([a, c], i) => {
             const [x1, y1] = pt(a);
             const [x2, y2] = pt(c);
-            return <line key={'l' + i} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#6b3f17" strokeWidth={6} strokeLinecap="round" />;
+            return (
+              <g key={'l' + i}>
+                <line x1={x1} y1={y1 + 1.5} x2={x2} y2={y2 + 1.5} stroke="#fae6be" strokeWidth={8.5} strokeLinecap="round" opacity={0.5} />
+                <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#6b3f17" strokeWidth={6} strokeLinecap="round" />
+              </g>
+            );
           })}
           {b.well &&
             (() => {
@@ -105,10 +135,13 @@ export function GonuView({ state, names, avatars, mySeat, myTurn, busy, onMove }
               const wy = ccy + (my / len) * R;
               return (
                 <g className="well">
-                  <circle cx={wx} cy={wy} r={34} fill="#6fb6e0" stroke="#3a6f95" strokeWidth={5} />
-                  <circle cx={wx} cy={wy} r={22} fill="#4b97c6" />
-                  <path d={`M${wx - 12} ${wy} q6 -6 12 0 t12 0`} stroke="#d4efff" strokeWidth={3} fill="none" />
-                  <text x={wx} y={wy + 56} textAnchor="middle" className="board-label">
+                  <circle cx={wx} cy={wy + 3} r={36} fill="rgba(75,45,15,.2)" />
+                  <circle cx={wx} cy={wy} r={35} fill="#c4b9a5" stroke="#6f6556" strokeWidth={4} />
+                  <circle cx={wx} cy={wy} r={26} fill="url(#gonuWell)" stroke="#35688c" strokeWidth={3.5} />
+                  <circle cx={wx} cy={wy} r={16} fill="none" stroke="rgba(225,247,255,.45)" strokeWidth={2} />
+                  <path d={`M${wx - 13} ${wy - 2} q6.5 -6 13 0 t13 0`} stroke="#e2f6ff" strokeWidth={2.8} fill="none" strokeLinecap="round" />
+                  <path d={`M${wx - 8} ${wy + 7} q4 -4 8 0 t8 0`} stroke="#e2f6ff" strokeWidth={2} fill="none" strokeLinecap="round" opacity={0.8} />
+                  <text x={wx} y={wy + 58} textAnchor="middle" className="board-label">
                     우물
                   </text>
                 </g>
@@ -128,16 +161,16 @@ export function GonuView({ state, names, avatars, mySeat, myTurn, busy, onMove }
             (() => {
               const [x1, y1] = pt(state.lastMove.from);
               const [x2, y2] = pt(state.lastMove.to);
-              return <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#f2b632" strokeWidth={10} strokeLinecap="round" opacity={0.55} />;
+              return <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#f2b632" strokeWidth={11} strokeLinecap="round" opacity={0.62} />;
             })()}
           {b.points.map((_, i) => {
             const [x, y] = pt(i);
             const isTarget = targets.includes(i);
             return (
               <g key={'p' + i} onClick={() => tap(i)} className={isTarget ? 'gonu-target clickable' : ''}>
-                <circle cx={x} cy={y} r={30} fill="transparent" />
-                <circle cx={x} cy={y} r={11} fill="#6b3f17" />
-                {isTarget && <circle cx={x} cy={y} r={24} className="target-ring" />}
+                <circle cx={x} cy={y} r={34} fill="transparent" />
+                <circle cx={x} cy={y} r={12} fill="#6b3f17" stroke="#f5dfa9" strokeWidth={2} />
+                {isTarget && <circle cx={x} cy={y} r={26} className="target-ring" />}
               </g>
             );
           })}
@@ -148,10 +181,11 @@ export function GonuView({ state, names, avatars, mySeat, myTurn, busy, onMove }
             const can = canAct && c === state.turn && movableFrom.has(i);
             return (
               <g key={'s' + i} className={'gonu-stone' + (can ? ' clickable glow' : '') + (isSel ? ' selected' : '')} onClick={() => tap(i)} style={{ transform: `translate(${x}px, ${y}px)` }}>
-                {can && <circle r={33} className="token-glow" />}
-                <circle r={26} fill={SEAT_COLORS[c]} stroke="#fff" strokeWidth={5} />
-                <circle r={17} fill="none" stroke="rgba(255,255,255,.55)" strokeWidth={3} />
-                <circle cx={-8} cy={-9} r={6} fill="rgba(255,255,255,.45)" />
+                {can && <circle r={34} className="token-glow" />}
+                <circle cx={2} cy={4} r={26} fill="rgba(55,30,10,.28)" />
+                <circle r={26} className="stone-main" fill={c === 0 ? 'url(#stone0)' : 'url(#stone1)'} stroke="#fff" strokeWidth={4.5} />
+                <circle r={17} fill="none" stroke="rgba(255,255,255,.45)" strokeWidth={2.5} />
+                <ellipse cx={-7.5} cy={-9} rx={6.8} ry={4.6} fill="rgba(255,255,255,.48)" transform="rotate(-25 -7.5 -9)" />
               </g>
             );
           })}

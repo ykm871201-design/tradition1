@@ -201,14 +201,16 @@ export function YutView({ state, names, avatars, mySide, myTurn, busy, onThrow, 
       style={{ transform: `translate(${x}px, ${y}px)` }}
       onClick={onClick}
     >
-      {glow && <circle r={27} className="token-glow" />}
+      {glow && <circle r={29} className="token-glow" />}
+      <circle cx={1.5} cy={3.5} r={21} fill="rgba(55,30,10,.28)" />
       <circle r={21} fill={sideColor(side)} stroke="#fff" strokeWidth={4} />
+      <circle r={17} fill="none" stroke="rgba(255,255,255,.35)" strokeWidth={1.5} />
       <g transform="translate(-16 -16) scale(0.32)">
         <AvatarArt id={sideAvatar(side)} />
       </g>
       {count > 1 && (
         <g transform="translate(15 -15)">
-          <circle r={11} fill="#fff" stroke={sideColor(side)} strokeWidth={3} />
+          <circle r={11.5} fill="#fffdf6" stroke={sideColor(side)} strokeWidth={3} />
           <text textAnchor="middle" dy={5} fontSize={14} fontWeight={700} fill="#333">
             {count}
           </text>
@@ -222,36 +224,60 @@ export function YutView({ state, names, avatars, mySide, myTurn, busy, onThrow, 
       <div className="board-wrap">
         <svg viewBox={`0 0 ${400 + M * 2} ${400 + M * 2 + 30}`} className="yut-board" role="img" aria-label="윷판">
           <defs>
-            <pattern id="mat" width="12" height="12" patternUnits="userSpaceOnUse">
-              <rect width="12" height="12" fill="#f0d59f" />
-              <path d="M0 6 H12 M6 0 V12" stroke="#e4c27f" strokeWidth={1.2} />
+            <pattern id="mat" width="14" height="14" patternUnits="userSpaceOnUse">
+              <rect width="14" height="14" fill="#f3d9a4" />
+              <path d="M0 7 H14 M7 0 V14" stroke="#e4c07a" strokeWidth={1.3} />
+              <path d="M0 0 L14 14" stroke="#ecd095" strokeWidth={0.7} opacity={0.5} />
             </pattern>
+            <linearGradient id="yutFrame" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#9c6632" />
+              <stop offset="50%" stopColor="#7d4f22" />
+              <stop offset="100%" stopColor="#5e3a17" />
+            </linearGradient>
           </defs>
-          <rect x={6} y={6} width={400 + M * 2 - 12} height={400 + M * 2 - 12} rx={22} fill="url(#mat)" stroke="#8a5a2b" strokeWidth={6} />
+          <rect x={4} y={4} width={400 + M * 2 - 8} height={400 + M * 2 - 8} rx={24} fill="url(#mat)" stroke="url(#yutFrame)" strokeWidth={8} />
+          <rect x={14} y={14} width={400 + M * 2 - 28} height={400 + M * 2 - 28} rx={16} fill="none" stroke="#c89652" strokeWidth={2.2} strokeDasharray="8 5" opacity={0.8} />
           {YUT_BOARD_LINES.map(([a, b], i) => {
             const [x1, y1] = P(a);
             const [x2, y2] = P(b);
-            return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#9b6a3a" strokeWidth={4} strokeLinecap="round" />;
+            return (
+              <g key={i}>
+                <line x1={x1} y1={y1 + 1.5} x2={x2} y2={y2 + 1.5} stroke="#fae9c5" strokeWidth={6} strokeLinecap="round" opacity={0.6} />
+                <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#8f5f30" strokeWidth={4.2} strokeLinecap="round" />
+              </g>
+            );
           })}
           {selOpt &&
             selOpt.path.map((n, i) => {
               if (n === DONE) return null;
               const [x, y] = P(n);
-              return <circle key={i} cx={x} cy={y} r={9} className="path-dot" style={{ animationDelay: `${i * 0.08}s` }} />;
+              return <circle key={i} cx={x} cy={y} r={9.5} className="path-dot" style={{ animationDelay: `${i * 0.08}s` }} />;
             })}
           {YUT_NODE_POS.map((_, n) => {
             const [x, y] = P(n);
             const big = YUT_BIG_NODES.includes(n);
+            const isCenter = n === 22;
+            const isStart = n === 0;
             return (
               <g key={n}>
-                <circle cx={x} cy={y} r={big ? 20 : 13} fill={big ? '#fff3d6' : '#fffaf0'} stroke="#8a5a2b" strokeWidth={big ? 4 : 3} />
-                {n === 0 && (
+                <circle cx={x} cy={y + 2} r={big ? 21 : 13.5} fill="rgba(94,58,23,.16)" />
+                <circle
+                  cx={x}
+                  cy={y}
+                  r={big ? 20.5 : 13}
+                  fill={isCenter ? '#fbe2a8' : isStart ? '#ffe9d6' : big ? '#fff3d6' : '#fffaf0'}
+                  stroke={isCenter || isStart ? '#b84234' : '#8a5a2b'}
+                  strokeWidth={big ? 4 : 3}
+                />
+                {big && <circle cx={x} cy={y} r={13} fill="none" stroke={isCenter || isStart ? '#e0917e' : '#d6b076'} strokeWidth={1.8} strokeDasharray="3 3" />}
+                {isCenter && <circle cx={x} cy={y} r={5} fill="#d1453b" opacity={0.75} />}
+                {isStart && (
                   <text x={x} y={y + 56} textAnchor="middle" className="board-label">
                     출발·도착
                   </text>
                 )}
-                {n === 22 && (
-                  <text x={x} y={y + 40} textAnchor="middle" className="board-label">
+                {isCenter && (
+                  <text x={x} y={y + 42} textAnchor="middle" className="board-label">
                     방
                   </text>
                 )}
@@ -345,39 +371,41 @@ export function YutView({ state, names, avatars, mySide, myTurn, busy, onThrow, 
               ))}
             </svg>
           </div>
-          <div className="throw-status">
-            {state.finished ? (
-              <b>놀이 끝!</b>
-            ) : (
-              <>
-                <b style={{ color: sideColor(turnSide) }}>{turnLabel ?? `${sideLabel(turnSide)} 차례`}</b>
-                <span className="message">{state.message}</span>
-              </>
-            )}
-          </div>
-          {state.pending.length > 0 && (
-            <div className="pending">
-              <span>움직일 결과</span>
-              {state.pending.map((v, i) => (
-                <button
-                  key={i}
-                  className={'chip' + (v === value ? ' on' : '')}
-                  disabled={!canMove}
-                  onClick={() => {
-                    setValue(v);
-                    setSelected(null);
-                    play('click');
-                  }}
-                >
-                  {YUT_NAMES[v]} ({v}칸)
-                </button>
-              ))}
+          <div className="throw-controls">
+            <div className="throw-status">
+              {state.finished ? (
+                <b>놀이 끝!</b>
+              ) : (
+                <>
+                  <b style={{ color: sideColor(turnSide) }}>{turnLabel ?? `${sideLabel(turnSide)} 차례`}</b>
+                  <span className="message">{state.message}</span>
+                </>
+              )}
             </div>
-          )}
-          <button className="btn primary huge throw-btn" disabled={!canThrow} onClick={onThrow}>
-            {canThrow ? '🥢 윷 던지기!' : canMove ? '말을 골라 움직여요' : myTurn ? '잠깐만요…' : '친구 차례예요'}
-          </button>
-          {canMove && <p className="hint-line">반짝이는 말을 누른 뒤, 초록색 동그라미를 눌러요.</p>}
+            {state.pending.length > 0 && (
+              <div className="pending">
+                <span>움직일 결과</span>
+                {state.pending.map((v, i) => (
+                  <button
+                    key={i}
+                    className={'chip' + (v === value ? ' on' : '')}
+                    disabled={!canMove}
+                    onClick={() => {
+                      setValue(v);
+                      setSelected(null);
+                      play('click');
+                    }}
+                  >
+                    {YUT_NAMES[v]} ({v}칸)
+                  </button>
+                ))}
+              </div>
+            )}
+            <button className="btn primary huge throw-btn" disabled={!canThrow} onClick={onThrow}>
+              {canThrow ? '🥢 윷 던지기!' : canMove ? '말을 골라 움직여요' : myTurn ? '잠깐만요…' : '친구 차례예요'}
+            </button>
+            {canMove && <p className="hint-line">반짝이는 말을 누른 뒤, 초록색 동그라미를 눌러요.</p>}
+          </div>
         </div>
       </aside>
     </div>
