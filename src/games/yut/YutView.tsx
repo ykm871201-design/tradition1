@@ -220,7 +220,7 @@ export function YutView({ state, names, avatars, mySide, myTurn, busy, onThrow, 
   return (
     <div className="yut-layout">
       <div className="board-wrap">
-        <svg viewBox={`0 0 ${400 + M * 2} ${400 + M * 2}`} className="yut-board" role="img" aria-label="윷판">
+        <svg viewBox={`0 0 ${400 + M * 2} ${400 + M * 2 + 30}`} className="yut-board" role="img" aria-label="윷판">
           <defs>
             <pattern id="mat" width="12" height="12" patternUnits="userSpaceOnUse">
               <rect width="12" height="12" fill="#f0d59f" />
@@ -246,7 +246,7 @@ export function YutView({ state, names, avatars, mySide, myTurn, busy, onThrow, 
               <g key={n}>
                 <circle cx={x} cy={y} r={big ? 20 : 13} fill={big ? '#fff3d6' : '#fffaf0'} stroke="#8a5a2b" strokeWidth={big ? 4 : 3} />
                 {n === 0 && (
-                  <text x={x} y={y + 44} textAnchor="middle" className="board-label">
+                  <text x={x} y={y + 56} textAnchor="middle" className="board-label">
                     출발·도착
                   </text>
                 )}

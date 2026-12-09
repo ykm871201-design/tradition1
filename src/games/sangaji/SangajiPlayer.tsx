@@ -178,7 +178,7 @@ export function SangajiPlayer({ puzzle, disabled, onSolved, onMessage, showHint 
     const x2 = s.x2 - (s.x2 - s.x1) * shrink + dx;
     const y2 = s.y2 - (s.y2 - s.y1) * shrink + dy;
     return (
-      <g key={key} className={cls} {...handlers}>
+      <g key={key} data-id={key} className={cls} {...handlers}>
         <line x1={X(x1)} y1={Y(y1)} x2={X(x2)} y2={Y(y2)} className="stick-hit" />
         <line x1={X(x1) + 3} y1={Y(y1) + 4} x2={X(x2) + 3} y2={Y(y2) + 4} className="stick-shadow" />
         <line x1={X(x1)} y1={Y(y1)} x2={X(x2)} y2={Y(y2)} className="stick-body" />
@@ -224,6 +224,7 @@ export function SangajiPlayer({ puzzle, disabled, onSolved, onMessage, showHint 
             set.has(s.id) ? null : (
               <line
                 key={'e' + s.id}
+                data-slot={s.id}
                 x1={X(s.x1 + (s.x2 - s.x1) * 0.12)}
                 y1={Y(s.y1 + (s.y2 - s.y1) * 0.12)}
                 x2={X(s.x2 - (s.x2 - s.x1) * 0.12)}
