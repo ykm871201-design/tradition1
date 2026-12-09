@@ -1,0 +1,17 @@
+node_modules
+dist
+.vercel
+.env
+.env.*
+!.env.example
+*.local
+firebase-debug.log
+database-debug.log
+ui-debug.log
+firebase-debug.*.log
+*-service-account*.json
+service-account*.json
+.firebase
+test-results
+playwright-report
+/tmp
