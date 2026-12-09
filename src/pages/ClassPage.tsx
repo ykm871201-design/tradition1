@@ -82,7 +82,7 @@ function StudentClass({ classId, cls, uid }: { classId: string; cls: ClassInfo; 
   // 놀이가 시작되면 소리로 알려 준다
   useEffect(() => {
     if (active) play('go');
-  }, [active, a?.roomId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, a?.roomId, a?.round]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!meQ.loaded) return <Center text="수업 방에 들어가는 중…" spinner />;
   if (!me)
@@ -106,7 +106,8 @@ function StudentClass({ classId, cls, uid }: { classId: string; cls: ClassInfo; 
       <>
         <p className="solo-banner">🤖 이번 판은 짝이 없어서 컴퓨터와 연습해요. 다음 판에는 친구와 함께해요!</p>
         <Suspense fallback={<Center text="놀이를 준비하는 중…" spinner />}>
-          <Solo />
+          {/* 두 판 연속 혼자 연습이어도 판마다 새 놀이로 시작한다 */}
+          <Solo key={a.round} />
         </Suspense>
       </>
     );

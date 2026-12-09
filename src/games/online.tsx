@@ -146,9 +146,12 @@ export function TuhoOnline({ roomId, players, uid, raw, now, onError }: OnlinePr
   const { send } = useAction(roomId, onError);
   const mine = state.per[uid];
   const serverThrown = mine?.thrown ?? 0;
+  // 보낸 화살 수 (낙관적). 서버의 thrown 과 큰 쪽을 다음 화살 번호로 쓴다.
   const [sent, setSent] = useState(serverThrown);
   const [flying, setFlying] = useState(false);
-  const [pendingCalls, setPendingCalls] = useState(0);
+  // 한 번에 한 요청만 보낸다. useAction 은 처리 중이면 보내지 않고 null 을 돌려주므로,
+  // 응답 전에 다음 화살을 허용하면 번호만 올라가고 서버와 어긋난다.
+  const [pending, setPending] = useState(false);
   const nextIndex = Math.max(serverThrown, sent);
   const started = now >= state.startAt;
   const timeUp = now >= state.endAt;
@@ -182,13 +185,20 @@ export function TuhoOnline({ roomId, players, uid, raw, now, onError }: OnlinePr
           arrowsLeft={left}
           inPot={mine?.score ?? 0}
           avatar={avatarOf(players, uid)}
-          disabled={!started || timeUp || flying || pendingCalls > 1 || !mine}
+          disabled={!started || timeUp || flying || pending || !mine}
           onThrow={(input) => {
             const index = nextIndex;
             setSent(index + 1);
             setFlying(true);
-            setPendingCalls((n) => n + 1);
-            send('throw', { index, angle: input.angle, power: input.power }).finally(() => setPendingCalls((n) => n - 1));
+            setPending(true);
+            send('throw', { index, angle: input.angle, power: input.power })
+              .then((r) => {
+                // 보내지 못했거나 거절됐으면 이 화살 번호로 되돌린다.
+                // (응답만 사라지고 서버는 처리했다면 구독으로 받은 thrown 이 더 크므로 그 값을 따른다.
+                //  같은 번호로 다시 보내도 서버가 번호를 확인해 두 번 처리하지 않는다)
+                if (!r) setSent((s) => Math.min(s, index));
+              })
+              .finally(() => setPending(false));
           }}
           onLanded={() => setFlying(false)}
         />
@@ -224,7 +234,7 @@ export function SangajiOnline({ roomId, players, uid, raw, now, onError }: Onlin
   const puzzle = !done ? puzzleById(state.puzzleIds[index]) : undefined;
   const started = now >= state.startAt;
   const timeUp = now >= state.endAt;
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ text: string; kind: 'info' | 'error' | 'good' } | null>(null);
   useEffect(() => {
     if (!msg) return;
     const t = setTimeout(() => setMsg(null), 2200);
@@ -234,7 +244,7 @@ export function SangajiOnline({ roomId, players, uid, raw, now, onError }: Onlin
   const onSolved = useCallback(
     async (sticks: string[]) => {
       play('solve');
-      setMsg('정답! 다음 문제로 가요');
+      setMsg({ text: '정답! 다음 문제로 가요', kind: 'good' });
       const r = await send('submit', { index, sticks });
       if (!r) setMsg(null);
     },
@@ -274,14 +284,14 @@ export function SangajiOnline({ roomId, players, uid, raw, now, onError }: Onlin
                   ⏭️ 건너뛰기
                 </button>
               </div>
-              <SangajiPlayer key={puzzle.id + index} puzzle={puzzle} onSolved={onSolved} disabled={busy || timeUp} onMessage={(t) => setMsg(t)} />
+              <SangajiPlayer key={puzzle.id + index} puzzle={puzzle} onSolved={onSolved} disabled={busy || timeUp} onMessage={(text, kind) => setMsg({ text, kind: kind ?? 'info' })} />
             </>
           ) : done ? (
             <div className="wait-card">🎉 모든 문제를 끝냈어요! 친구들을 기다려요…</div>
           ) : (
             <div className="wait-card">곧 시작해요! 준비하세요…</div>
           )}
-          {msg && <div className="toast good">{msg}</div>}
+          {msg && <div className={`toast ${msg.kind}`}>{msg.text}</div>}
         </div>
         <aside className="scoreboard">
           <h3>친구들이 푼 문제</h3>

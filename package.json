@@ -11,7 +11,7 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "preview": "vite preview",
-    "test": "vitest run tests/unit",
+    "test": "vitest run tests/unit tests/ui",
     "test:rules": "firebase emulators:exec --only database --project demo-tradition \"vitest run tests/rules\"",
     "test:e2e": "node tests/e2e/run-e2e.mjs",
     "test:api": "FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIREBASE_PROJECT_ID=demo-tradition vitest run tests/integration --testTimeout=60000"
@@ -34,6 +34,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "firebase-admin": "^14.6.0",
     "firebase-tools": "^15.38.1",
+    "jsdom": "^31.0.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",

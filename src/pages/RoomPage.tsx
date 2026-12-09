@@ -43,7 +43,9 @@ export function RoomView({ roomId, classMode = false }: { roomId: string; classM
   const stateQ = useDbValue<any>(isMember && status && status !== 'waiting' ? `gameStates/${roomId}` : null);
   const resultsQ = useDbValue<Results>(isMember && status === 'finished' ? `results/${roomId}` : null);
   const { connected, loaded: connLoaded } = useConnected(!!uid);
-  const now = useServerClock(!!uid, 250);
+  // 초를 세는 투호·산가지 놀이 중에만 자주 다시 그린다 (대기실·윷·고누는 1초면 충분)
+  const timed = status === 'playing' && (room?.game === 'tuho' || room?.game === 'sangaji');
+  const now = useServerClock(!!uid, timed ? 250 : 1000);
 
   usePresence(`players/${roomId}`, uid, isMember);
 
@@ -73,7 +75,9 @@ export function RoomView({ roomId, classMode = false }: { roomId: string; classM
         const players0 = Object.values(raw.players ?? {}) as string[];
         const turnUid = players0[raw.turn];
         const p = players[turnUid];
-        if (turnUid !== uid && (!p || (p.presence && !p.presence.online && t - p.presence.lastSeen > TURN_TIMEOUT_MS))) need = true;
+        // 접속 기록이 없으면 들어온 뒤로 접속하지 않은 것으로 본다 (서버와 같은 기준)
+        const seen = p ? (p.presence ?? { online: false, lastSeen: p.joinedAt }) : null;
+        if (turnUid !== uid && (!seen || (!seen.online && t - seen.lastSeen > TURN_TIMEOUT_MS))) need = true;
       }
     }
     if (need) {
@@ -161,10 +165,11 @@ export function RoomView({ roomId, classMode = false }: { roomId: string; classM
       {status !== 'waiting' && !props && <Center text="놀이를 준비하는 중…" spinner />}
       {status !== 'waiting' && props && (
         <>
-          {room.game === 'yut' && <YutOnline {...props} />}
-          {room.game === 'gonu' && <GonuOnline {...props} />}
-          {room.game === 'tuho' && <TuhoOnline {...props} />}
-          {room.game === 'sangaji' && <SangajiOnline {...props} />}
+          {/* 새 판(gameNo)마다 새로 그려 지난 판의 화면 상태(보낸 화살 수 등)가 남지 않게 한다 */}
+          {room.game === 'yut' && <YutOnline key={room.gameNo} {...props} />}
+          {room.game === 'gonu' && <GonuOnline key={room.gameNo} {...props} />}
+          {room.game === 'tuho' && <TuhoOnline key={room.gameNo} {...props} />}
+          {room.game === 'sangaji' && <SangajiOnline key={room.gameNo} {...props} />}
         </>
       )}
       {status === 'finished' && results && classMode && !resultHidden && (

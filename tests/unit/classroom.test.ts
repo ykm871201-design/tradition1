@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { makeGroups } from '../../shared/classroom';
+import { makeGroups, normalizeClass } from '../../shared/classroom';
 import { seededRandom } from '../../shared/random';
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);
@@ -44,5 +44,29 @@ describe('랜덤 모둠 짓기', () => {
     const a = makeGroups(ids(12), 'tuho', 4, false, seededRandom(10)).map((x) => x.members.join());
     const b = makeGroups(ids(12), 'tuho', 4, false, seededRandom(11)).map((x) => x.members.join());
     expect(a).not.toEqual(b);
+  });
+});
+
+describe('수업 방 읽기 정규화', () => {
+  it('Firebase 가 지운 빈 settings·빈 members 를 채우고 모둠 순서는 그대로 둔다', () => {
+    const c = normalizeClass({
+      code: '1234',
+      game: 'tuho',
+      teacherUid: 't',
+      status: 'playing',
+      groupSize: 4,
+      round: 1,
+      createdAt: 0,
+      updatedAt: 0,
+      groups: [{ status: 'playing', solo: true }, { status: 'playing', roomId: 'r1', members: [{ uid: 'a', name: 'A', avatar: 0 }] }],
+    });
+    expect(c.settings).toEqual({});
+    expect(c.groups).toHaveLength(2);
+    expect(c.groups![0].members).toEqual([]);
+    expect(c.groups![1].roomId).toBe('r1');
+    expect(c.groups![1].members.map((m) => m.uid)).toEqual(['a']);
+    expect(JSON.stringify(c)).not.toContain('undefined');
+    // 모둠이 없으면 groups 도 없다
+    expect('groups' in normalizeClass({ game: 'yut', settings: { yutTeam: true } })).toBe(false);
   });
 });

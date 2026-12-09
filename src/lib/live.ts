@@ -21,15 +21,32 @@ interface Entry {
 
 const subs = new Map<string, Entry>();
 
+function start(path: string, entry: Entry) {
+  entry.dead = false;
+  entry.unsub = onValue(
+    ref(getDb(), path),
+    (snap) => {
+      entry.value = snap.val();
+      entry.loaded = true;
+      entry.error = null;
+      entry.snapshot = { value: entry.value, loaded: true, error: null };
+      entry.listeners.forEach((l) => l());
+    },
+    (err) => {
+      entry.loaded = true;
+      entry.error = err.message;
+      entry.snapshot = { value: null, loaded: true, error: err.message };
+      entry.dead = true;
+      entry.unsub = null;
+      entry.listeners.forEach((l) => l());
+    },
+  );
+}
+
 function acquire(path: string): Entry {
   let e = subs.get(path);
-  // 끊긴 구독은 아무도 보고 있지 않을 때 새로 시작한다 (다시 참가한 경우 등)
-  if (e && e.dead && e.listeners.size === 0 && !e.releaseTimer) {
-    subs.delete(path);
-    e = undefined;
-  }
   if (!e) {
-    const entry: Entry = {
+    e = {
       value: null,
       loaded: false,
       error: null,
@@ -39,26 +56,18 @@ function acquire(path: string): Entry {
       releaseTimer: null,
       dead: false,
     };
-    entry.unsub = onValue(
-      ref(getDb(), path),
-      (snap) => {
-        entry.value = snap.val();
-        entry.loaded = true;
-        entry.error = null;
-        entry.snapshot = { value: entry.value, loaded: true, error: null };
-        entry.listeners.forEach((l) => l());
-      },
-      (err) => {
-        entry.loaded = true;
-        entry.error = err.message;
-        entry.snapshot = { value: null, loaded: true, error: err.message };
-        entry.dead = true;
-        entry.unsub = null;
-        entry.listeners.forEach((l) => l());
-      },
-    );
-    subs.set(path, entry);
-    e = entry;
+    subs.set(path, e);
+    start(path, e);
+  } else if (e.dead) {
+    // 권한 오류로 끊긴 구독은 새로 구독하려는 화면이 생기면 바로 다시 시작한다.
+    // (내보내진 뒤 다시 들어온 경우 등: 해제 대기 중이거나 다른 화면이 보고 있어도 예전 오류에 머물지 않게)
+    // 이미 보고 있던 화면의 listener 는 그대로 두고, 다시 불러오는 중 상태를 알린다.
+    e.value = null;
+    e.loaded = false;
+    e.error = null;
+    e.snapshot = { value: null, loaded: false, error: null };
+    start(path, e);
+    e.listeners.forEach((l) => l());
   }
   if (e.releaseTimer) {
     clearTimeout(e.releaseTimer);

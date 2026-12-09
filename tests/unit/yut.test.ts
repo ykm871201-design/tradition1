@@ -156,3 +156,15 @@ describe('윷놀이 진행', () => {
     }
   });
 });
+
+describe('윷 입력 검증', () => {
+  it('정수가 아닌 말 번호·결과 값은 거절하고 상태를 바꾸지 않는다', () => {
+    let s = createYut(['a', 'b'], { team: false, pieceCount: 2 });
+    s = yutThrow(s, T(2)); // 개
+    const before = JSON.stringify(s);
+    for (const piece of [0.5, NaN, -1, 2, Infinity]) expect(() => yutMove(s, piece, 2)).toThrow(/없는 말/);
+    for (const value of [NaN, 2.5]) expect(() => yutMove(s, 0, value)).toThrow(/움직일 수 없어요/);
+    expect(JSON.stringify(s)).toBe(before);
+    expect(yutMove(s, 0, 2).pieces[0][0]).not.toBe(WAIT);
+  });
+});

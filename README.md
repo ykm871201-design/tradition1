@@ -103,7 +103,7 @@ VITE_USE_EMULATOR=true npm run dev
 ## 테스트
 
 ```bash
-npm test                # 규칙 엔진 단위 테스트
+npm test                # 규칙 엔진 단위 테스트 + 화면 회귀 테스트(jsdom)
 npm run test:rules      # 보안 규칙 테스트 (에뮬레이터 자동 실행)
 npm run test:api        # API 통합 테스트 (에뮬레이터가 켜져 있어야 함)
 npm run test:e2e        # 여러 브라우저로 실제 대결 (에뮬레이터 + dev:api + dev 실행 중이어야 함)
@@ -139,6 +139,8 @@ QR 링크로 참가, 랜덤 모둠, 모두 시작, 새로고침 복귀, 늦게 �
      `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`
    - 비밀(서버 전용): `FIREBASE_SERVICE_ACCOUNT` (JSON 또는 base64), `FIREBASE_DATABASE_URL`,
      `FIREBASE_PROJECT_ID`, `CRON_SECRET`
+   - `CRON_SECRET`은 **꼭** 넣어 주세요. 없으면 하루 한 번 오래된 방을 지우는 Cron(`/api/cleanup`)이
+     401로 거절됩니다. (아무나 정리 요청을 보내지 못하게 비밀값이 없으면 막아 둡니다)
 3. 배포 후 Firebase 콘솔 → Authentication → 설정 → **승인된 도메인**에 Vercel 주소 추가
 
 ### 무료 요금제 안에서 쓰기

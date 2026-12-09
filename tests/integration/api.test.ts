@@ -391,3 +391,147 @@ describe('선생님 수업 방', () => {
     await expectErr(call(teacher, { op: 'updateClass', classId, groupSize: 3 }), /멈춘 뒤/);
   });
 });
+
+/* ------------------------------------------------------------------ */
+/* 코드 리뷰 회귀 테스트 */
+
+describe('수업 방 회귀', () => {
+  const cls = async (id: string) => (await db().ref(`classes/${id}`).get()).val();
+  const members = async (id: string) => (await db().ref(`classMembers/${id}`).get()).val() ?? {};
+
+  /** 선생님 + 학생 n명으로 수업을 만들고 모둠까지 짓는다 */
+  async function makeClass(game: string, n: number, extra: any = {}) {
+    const teacher = await anonUser();
+    const { classId, code } = await call(teacher, { op: 'createClass', game, ...extra });
+    const students = await Promise.all(Array.from({ length: n }, () => anonUser()));
+    for (const [i, s] of students.entries()) await call(s, { op: 'joinRoom', code, name: `학생${i}`, avatar: 1 });
+    await call(teacher, { op: 'shuffleClass', classId });
+    return { teacher, classId, code, students };
+  }
+
+  it('모둠 방에 한 번도 들어오지 않은 학생의 차례는 시간이 지나면 넘어간다', async () => {
+    const { teacher, classId, students } = await makeClass('gonu', 2);
+    await call(teacher, { op: 'startClass', classId });
+    const roomId = (await cls(classId)).groups[0].roomId;
+    // 모둠 방이 만들어질 때 '아직 접속하지 않음' 으로 표시된다
+    const ps = (await db().ref(`players/${roomId}`).get()).val();
+    for (const p of Object.values<any>(ps)) expect(p.presence).toMatchObject({ online: false });
+    const st = await state(roomId);
+    const turnUid = st.players[st.turn];
+    const other = students.find((s) => s.uid !== turnUid)!;
+    // 차례인 학생은 끝내 접속하지 않았고 40초가 넘게 지났다
+    await db().ref(`players/${roomId}/${turnUid}/presence/lastSeen`).set(Date.now() - 60_000);
+    const out = await call(other, { op: 'tick', roomId });
+    expect(out.done).toContain('forfeit');
+    expect((await state(roomId)).finished).toBe(true);
+    expect((await cls(classId)).groups[0].status).toBe('finished');
+  });
+
+  it('혼자 남은 연습 모둠의 학생을 내보낸 뒤에도 모두 멈추기가 된다', async () => {
+    const { teacher, classId } = await makeClass('gonu', 3);
+    await call(teacher, { op: 'startClass', classId });
+    const solo = (await cls(classId)).groups.find((g: any) => g.solo);
+    await call(teacher, { op: 'kickMember', classId, uid: solo.members[0].uid });
+    await call(teacher, { op: 'stopClass', classId });
+    const c = await cls(classId);
+    expect(c.status).toBe('grouped');
+    // 빈 모둠은 멈출 때 정리된다
+    expect(c.groups).toHaveLength(1);
+    expect(c.groups[0].members).toHaveLength(2);
+  });
+
+  it('고누 모둠에서 학생을 내보내도 선생님 화면의 결과가 남는다', async () => {
+    const { teacher, classId, students } = await makeClass('gonu', 2);
+    await call(teacher, { op: 'startClass', classId });
+    const g0 = (await cls(classId)).groups[0];
+    const kicked = g0.members[0].uid;
+    await call(teacher, { op: 'kickMember', classId, uid: kicked });
+    expect((await room(g0.roomId)).status).toBe('finished');
+    const g = (await cls(classId)).groups[0];
+    expect(g.status).toBe('finished');
+    expect(g.rows).toHaveLength(2);
+    expect(g.title).toMatch(/승리/);
+    expect(g.members.map((m: any) => m.uid)).toEqual([students.find((s) => s.uid !== kicked)!.uid]);
+  });
+
+  it('투호·산가지에서 지금 모둠 인원을 다시 골라도 오류가 나지 않는다', async () => {
+    for (const game of ['tuho', 'sangaji']) {
+      const teacher = await anonUser();
+      const { classId } = await call(teacher, { op: 'createClass', game });
+      expect((await cls(classId)).settings ?? null).toBeNull(); // 빈 설정은 Firebase 에 남지 않는다
+      const out = await call(teacher, { op: 'updateClass', classId, groupSize: 4 });
+      expect(out.regrouped).toBe(false);
+      expect((await call(teacher, { op: 'updateClass', classId, groupSize: 3 })).regrouped).toBe(true);
+    }
+  });
+
+  it('정원이 1자리 남았을 때 동시에 들어오면 1명만 들어온다', async () => {
+    const teacher = await anonUser();
+    const { classId, code } = await call(teacher, { op: 'createClass', game: 'tuho' });
+    const now = Date.now();
+    const seed: Record<string, unknown> = {};
+    for (let i = 0; i < 39; i++) seed[`seed${String(i).padStart(4, '0')}`] = { name: `미리${i}`, avatar: 0, joinedAt: now + i, presence: { online: true, lastSeen: now } };
+    await db().ref(`classMembers/${classId}`).set(seed);
+    const late = await Promise.all(Array.from({ length: 6 }, () => anonUser()));
+    const res = await Promise.allSettled(late.map((u, i) => call(u, { op: 'joinRoom', code, name: `동시${i}`, avatar: 1 })));
+    expect(res.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    for (const r of res) if (r.status === 'rejected') expect(String(r.reason?.message)).toMatch(/가득/);
+    expect(Object.keys(await members(classId))).toHaveLength(40);
+    // 이미 들어온 학생은 정원이 차도 다시 들어올 수 있고, 인원이 늘지 않는다
+    const winner = late[res.findIndex((r) => r.status === 'fulfilled')];
+    expect((await call(winner, { op: 'joinRoom', code, name: '다시', avatar: 2 })).rejoined).toBe(true);
+    expect(Object.keys(await members(classId))).toHaveLength(40);
+  });
+
+  it('내보내기는 올바른 학생 정보만 받는다', async () => {
+    const { teacher, classId, students } = await makeClass('tuho', 2);
+    for (const uid of ['', 'a/b', '../x', 'x'.repeat(200)]) await expectErr(call(teacher, { op: 'kickMember', classId, uid }), /올바르지/);
+    expect(Object.keys(await members(classId))).toHaveLength(2);
+    await expectErr(call(students[0], { op: 'kickMember', classId, uid: students[1].uid }), /선생님만/);
+  });
+
+  it('모둠 방의 학생이 모두 나가면 모둠이 끝나고, 멈춰도 지워진 방이 다시 생기지 않는다', async () => {
+    const { teacher, classId, students } = await makeClass('tuho', 2, { groupSize: 2 });
+    await call(teacher, { op: 'startClass', classId });
+    const g0 = (await cls(classId)).groups[0];
+    for (const m of g0.members) await call(teacher, { op: 'kickMember', classId, uid: m.uid });
+    expect(await room(g0.roomId)).toBeNull();
+    const g = (await cls(classId)).groups[0];
+    expect(g.status).toBe('finished');
+    await call(teacher, { op: 'stopClass', classId });
+    expect(await room(g0.roomId)).toBeNull();
+    expect(students).toHaveLength(2);
+  });
+
+  it('수업을 끝내면 모둠 방의 놀이 정보도 지워진다', async () => {
+    const { teacher, classId } = await makeClass('tuho', 2, { groupSize: 2 });
+    await call(teacher, { op: 'startClass', classId });
+    const roomId = (await cls(classId)).groups[0].roomId;
+    await call(teacher, { op: 'endClass', classId });
+    expect(await room(roomId)).toBeNull();
+    expect(await state(roomId)).toBeNull();
+    expect((await db().ref(`players/${roomId}`).get()).val()).toBeNull();
+  });
+
+});
+
+describe('입력값 검증', () => {
+  it('투호 각도·힘, 윷 말 번호가 숫자가 아니면 거절', async () => {
+    const t = await makeRoom('tuho', 2);
+    await call(t.users[0], { op: 'startGame', roomId: t.roomId });
+    await db().ref(`gameStates/${t.roomId}`).update({ startAt: Date.now() - 1000 });
+    await expectErr(call(t.users[0], { op: 'action', roomId: t.roomId, actionId: aid(), type: 'throw', index: 0, angle: 'x', power: 0.5 }), /올바르지/);
+    expect((await state(t.roomId)).per[t.users[0].uid].thrown).toBe(0);
+
+    const y = await makeRoom('yut', 2);
+    await call(y.users[0], { op: 'startGame', roomId: y.roomId });
+    const s = await state(y.roomId);
+    const mover = y.users.find((u) => u.uid === s.players[s.turn])!;
+    await call(mover, { op: 'action', roomId: y.roomId, actionId: aid(), type: 'throw', v: s.v });
+    const s2 = normalizeYut(await state(y.roomId));
+    if (s2.throwsLeft === 0 && s2.pending.length) {
+      for (const piece of [0.5, 'x', -1, 99])
+        await expectErr(call(mover, { op: 'action', roomId: y.roomId, actionId: aid(), type: 'move', piece, value: s2.pending[0] }), /말/);
+    }
+  });
+});

@@ -18,8 +18,14 @@ http
     let raw = '';
     for await (const chunk of req) raw += chunk;
     const auth = req.headers.authorization ?? '';
+    let body: unknown;
     try {
-      const out = await handleGameRequest(JSON.parse(raw || '{}'), auth.startsWith('Bearer ') ? auth.slice(7) : undefined);
+      body = JSON.parse(raw || '{}');
+    } catch {
+      return send(400, { error: '요청 형식이 올바르지 않아요.' });
+    }
+    try {
+      const out = await handleGameRequest(body, auth.startsWith('Bearer ') ? auth.slice(7) : undefined);
       send(200, out);
     } catch (e: any) {
       const status = e instanceof HttpError ? e.status : e?.status ?? 500;

@@ -53,6 +53,21 @@ export interface ClassMember {
 
 export const CLASS_MAX_MEMBERS = 40;
 
+/**
+ * Firebase 는 빈 객체·빈 배열을 저장하지 않으므로 읽은 값의 모양을 맞춘다.
+ * (투호·산가지의 빈 settings, 학생이 모두 빠진 모둠의 members 가 사라진다)
+ */
+export function normalizeClass(raw: any): ClassInfo {
+  const c = { ...raw, settings: raw?.settings ?? {} } as ClassInfo;
+  if (raw?.groups) {
+    // 모둠 번호(room.classGroup)가 바뀌지 않도록 순서와 개수는 그대로 둔다
+    c.groups = (Object.values(raw.groups) as any[]).map((g) => ({ ...(g ?? {}), members: Object.values(g?.members ?? {}) as GroupMember[] }));
+  } else {
+    delete c.groups;
+  }
+  return c;
+}
+
 /** 모둠 인원으로 고를 수 있는 범위 */
 export function groupSizeRange(game: GameId): [number, number] {
   return [GAME_META[game].min, GAME_META[game].max];

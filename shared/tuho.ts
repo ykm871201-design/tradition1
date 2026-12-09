@@ -32,6 +32,7 @@ export function quantize(input: ThrowInput): ThrowInput {
 }
 
 export function clamp(v: number, a: number, b: number) {
+  if (Number.isNaN(v)) return a; // NaN 이 판정·저장으로 퍼지지 않게
   return Math.max(a, Math.min(b, v));
 }
 
@@ -123,6 +124,8 @@ export function tuhoThrow(s0: TuhoState, uid: string, index: number, input: Thro
   if (now < s0.startAt - 300) throw new Error('아직 시작하지 않았어요.');
   if (now > s0.endAt + TIME_GRACE_MS) throw new Error('시간이 끝났어요.');
   if (me.thrown >= TUHO_ARROWS) throw new Error('화살을 모두 던졌어요.');
+  if (!Number.isInteger(index)) throw new Error('화살 번호가 올바르지 않아요.');
+  if (!Number.isFinite(input?.angle) || !Number.isFinite(input?.power)) throw new Error('던지기 값이 올바르지 않아요.');
   if (index !== me.thrown) throw new Error('이미 처리된 화살이에요.');
   const q = quantize(input);
   const r = simulateThrow(q, index);

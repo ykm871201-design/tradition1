@@ -260,10 +260,12 @@ export function yutMoveOptions(s: YutState): YutMoveOption[] {
 export function yutMove(s0: YutState, piece: number, value: number): YutState {
   if (s0.finished) throw new Error('게임이 끝났어요.');
   if (s0.throwsLeft > 0) throw new Error('먼저 윷을 던져요.');
+  if (!Number.isInteger(value)) throw new Error('그 결과로는 움직일 수 없어요.');
   const idx = s0.pending.indexOf(value);
   if (idx < 0) throw new Error('그 결과로는 움직일 수 없어요.');
   const side = s0.sideOf[s0.turn];
-  if (piece < 0 || piece >= s0.pieces[side].length) throw new Error('없는 말이에요.');
+  // 0.5·NaN 같은 값이 배열 칸으로 쓰이면 상태가 깨진다
+  if (!Number.isInteger(piece) || piece < 0 || piece >= s0.pieces[side].length) throw new Error('없는 말이에요.');
   const from = s0.pieces[side][piece];
   if (from === DONE) throw new Error('이미 도착한 말이에요.');
   const s = clone(s0);

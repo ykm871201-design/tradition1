@@ -44,6 +44,7 @@ import {
   defaultGroupSize,
   groupSizeRange,
   makeGroups,
+  normalizeClass,
   type ClassGroup,
   type ClassInfo,
   type ClassMember,
@@ -115,12 +116,23 @@ function requireMember(players: Record<string, Player>, uid: string) {
   if (!players[uid]) bad('이 방의 참가자가 아니에요.', 403);
 }
 
+/**
+ * 접속 기록이 없는 참가자는 '들어온 시각 이후로 접속하지 않음' 으로 본다.
+ * (기록이 없다고 계속 접속 중으로 보면 차례 넘기기·방장 넘기기가 영영 일어나지 않는다)
+ */
+function presenceOf(p: Pick<Player, 'presence' | 'joinedAt'>): { online: boolean; lastSeen: number } {
+  return { online: !!p.presence?.online, lastSeen: p.presence?.lastSeen ?? p.joinedAt ?? 0 };
+}
+
 function isOnline(p: Player | undefined, now: number, graceMs: number) {
   if (!p) return false;
-  const pr = p.presence;
-  if (!pr) return true;
-  if (pr.online) return true;
-  return now - (pr.lastSeen ?? 0) < graceMs;
+  const pr = presenceOf(p);
+  return pr.online || now - pr.lastSeen < graceMs;
+}
+
+/** Firebase Auth uid (경로에 그대로 쓰이므로 / . # $ [ ] 와 빈 값을 막는다) */
+function checkUid(uid: string) {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) bad('학생 정보가 올바르지 않아요.');
 }
 
 /* ------------------------------------------------------------------ */
@@ -223,19 +235,35 @@ async function joinRoom(uid: string, body: any) {
   return { roomId };
 }
 
-async function deleteRoom(roomId: string, code?: string) {
-  const updates: Record<string, null> = {
-    [`rooms/${roomId}`]: null,
-    [`players/${roomId}`]: null,
-    [`gameStates/${roomId}`]: null,
-    [`gameActions/${roomId}`]: null,
-    [`results/${roomId}`]: null,
-  };
+/** 방 하나와 딸린 데이터를 지우는 multi-path update 항목 */
+function roomDeletePaths(roomId: string, upd: Record<string, unknown>) {
+  upd[`rooms/${roomId}`] = null;
+  upd[`players/${roomId}`] = null;
+  upd[`gameStates/${roomId}`] = null;
+  upd[`gameActions/${roomId}`] = null;
+  upd[`results/${roomId}`] = null;
+}
+
+async function deleteRoom(roomId: string, code?: string, extra: Record<string, unknown> = {}) {
+  const updates: Record<string, unknown> = { ...extra };
+  roomDeletePaths(roomId, updates);
   if (code) {
     const link = (await db().ref(`roomCodes/${code}`).get()).val();
     if (link?.roomId === roomId) updates[`roomCodes/${code}`] = null;
   }
   await db().ref().update(updates);
+}
+
+/**
+ * 이 방이 지금 판의 수업 모둠 방이면 classes/{classId}/groups/{i} 경로를 돌려준다.
+ * (지난 판의 방이나 다시 섞은 뒤의 방이면 null)
+ */
+async function classGroupPath(room: Room, roomId: string): Promise<string | null> {
+  if (!room.classId || room.classGroup === undefined) return null;
+  const cls = (await db().ref(`classes/${room.classId}`).get()).val() as ClassInfo | null;
+  if (!cls || cls.round !== room.classRound) return null;
+  const g = cls.groups ? (Object.values(cls.groups) as ClassGroup[])[room.classGroup] : undefined;
+  return g?.roomId === roomId ? `classes/${room.classId}/groups/${room.classGroup}` : null;
 }
 
 function pickNewHost(players: Record<string, Player>, exclude: string, now: number): string | null {
@@ -253,7 +281,15 @@ async function leaveRoom(uid: string, body: any) {
   await db().ref(`players/${roomId}/${uid}`).remove();
   delete players[uid];
   if (Object.keys(players).length === 0) {
-    await deleteRoom(roomId, room.code);
+    // 수업 모둠 방이 놀이 중에 비면 선생님 화면에서 '놀이 중' 으로 남지 않게 끝난 것으로 표시한다
+    const extra: Record<string, unknown> = {};
+    const base = room.status === 'playing' ? await classGroupPath(room, roomId) : null;
+    if (base) {
+      extra[`${base}/status`] = 'finished';
+      extra[`${base}/title`] = '모둠에 남은 학생이 없어요';
+      extra[`classes/${room.classId}/updatedAt`] = now;
+    }
+    await deleteRoom(roomId, room.code, extra);
     return { ok: true, deleted: true };
   }
   if (room.hostUid === uid) {
@@ -457,15 +493,12 @@ async function finishGame(roomId: string, room: Room, s: AnyState, now: number) 
     [`rooms/${roomId}/updatedAt`]: now,
   };
   // 선생님 수업 방의 모둠이면 선생님 화면에 결과를 알린다
-  if (room.classId && room.classGroup !== undefined) {
-    const cls = (await db().ref(`classes/${room.classId}`).get()).val() as ClassInfo | null;
-    if (cls && cls.round === room.classRound && cls.groups?.[room.classGroup]?.roomId === roomId) {
-      const base = `classes/${room.classId}/groups/${room.classGroup}`;
-      upd[`${base}/status`] = 'finished';
-      upd[`${base}/title`] = title;
-      upd[`${base}/rows`] = rows;
-      upd[`classes/${room.classId}/updatedAt`] = now;
-    }
+  const base = await classGroupPath(room, roomId);
+  if (base) {
+    upd[`${base}/status`] = 'finished';
+    upd[`${base}/title`] = title;
+    upd[`${base}/rows`] = rows;
+    upd[`classes/${room.classId}/updatedAt`] = now;
   }
   await db().ref().update(upd);
 }
@@ -576,7 +609,8 @@ async function tick(uid: string, body: any) {
       if (s.kind === 'yut' || s.kind === 'gonu') {
         const turnUid = s.kind === 'yut' ? s.players[s.turn] : s.players[s.turn];
         const p = players[turnUid];
-        const stale = !p || (p.presence && !p.presence.online && now - p.presence.lastSeen > TURN_TIMEOUT_MS);
+        const pr = p ? presenceOf(p) : null;
+        const stale = !pr || (!pr.online && now - pr.lastSeen > TURN_TIMEOUT_MS);
         if (stale && turnUid !== uid) {
           if (s.kind === 'yut') {
             await mutateState(roomId, room, (x) => {
@@ -611,7 +645,7 @@ async function getClass(classId: string): Promise<ClassInfo> {
   checkId(classId);
   const snap = await db().ref(`classes/${classId}`).get();
   if (!snap.exists()) bad('수업 방이 없어졌어요.', 404);
-  return snap.val() as ClassInfo;
+  return normalizeClass(snap.val());
 }
 
 async function requireTeacher(classId: string, uid: string): Promise<ClassInfo> {
@@ -658,17 +692,35 @@ async function joinClass(uid: string, classId: string, profile: { name: string; 
   const cls = await getClass(classId);
   if (cls.teacherUid === uid) return { classId, teacher: true };
   const now = Date.now();
+  const presence = { online: true, lastSeen: now };
   const ref = db().ref(`classMembers/${classId}/${uid}`);
   const existing = (await ref.get()).val() as ClassMember | null;
   if (existing?.name) {
-    await ref.update({ ...profile, presence: { online: true, lastSeen: now } });
+    await ref.update({ ...profile, presence });
     return { classId, rejoined: true };
   }
-  const members = await getMembers(classId);
-  if (Object.keys(members).length >= CLASS_MAX_MEMBERS) bad(`수업 방이 가득 찼어요. (최대 ${CLASS_MAX_MEMBERS}명)`, 409);
-  const member: ClassMember = { ...profile, joinedAt: now, presence: { online: true, lastSeen: now } };
-  await db().ref().update({ [`classMembers/${classId}/${uid}`]: member, [`classes/${classId}/updatedAt`]: now });
-  return { classId };
+  // 인원 확인과 추가를 한 번에 (여러 명이 동시에 들어와도 정원을 넘지 않게)
+  let full = false;
+  let rejoined = false;
+  const res = await db()
+    .ref(`classMembers/${classId}`)
+    .transaction((cur: Record<string, ClassMember> | null) => {
+      const all = cur ?? {};
+      const mine = all[uid];
+      full = false;
+      rejoined = !!(mine && typeof mine.name === 'string');
+      if (rejoined) return { ...all, [uid]: { ...mine, ...profile, presence } };
+      const count = Object.values(all).filter((m) => m && typeof m.name === 'string').length;
+      if (count >= CLASS_MAX_MEMBERS) {
+        full = true;
+        return undefined;
+      }
+      return { ...all, [uid]: { ...profile, joinedAt: now, presence } satisfies ClassMember };
+    });
+  if (full) bad(`수업 방이 가득 찼어요. (최대 ${CLASS_MAX_MEMBERS}명)`, 409);
+  if (!res.committed) bad('다른 요청과 겹쳤어요. 다시 해 보세요.', 409);
+  await db().ref(`classes/${classId}/updatedAt`).set(now);
+  return rejoined ? { classId, rejoined: true } : { classId };
 }
 
 async function updateClass(uid: string, body: any) {
@@ -691,18 +743,26 @@ async function updateClass(uid: string, body: any) {
 }
 
 /** 진행 중인 모둠 방을 닫고 학생들의 배정을 지운다 (multi-path update 용 목록을 채운다) */
-function closeRound(classId: string, cls: ClassInfo, upd: Record<string, unknown>, now: number) {
-  for (const g of cls.groups ?? []) {
-    if (g.roomId && g.status === 'playing') {
+async function closeRound(classId: string, cls: ClassInfo, upd: Record<string, unknown>, now: number) {
+  const groups = cls.groups ?? [];
+  // 이미 지워진 방(학생이 모두 나감)에 status 만 써서 빈 방 노드를 다시 만들지 않는다
+  const roomStatus = await Promise.all(
+    groups.map(async (g) => (g.roomId && g.status === 'playing' ? (await db().ref(`rooms/${g.roomId}/status`).get()).val() : null)),
+  );
+  groups.forEach((g, i) => {
+    if (g.roomId && roomStatus[i] === 'playing') {
       upd[`rooms/${g.roomId}/status`] = 'closed';
       upd[`rooms/${g.roomId}/updatedAt`] = now;
     }
     for (const m of g.members ?? []) upd[`classMembers/${classId}/${m.uid}/assign`] = null;
-  }
+  });
 }
 
+/** 다음 판을 위한 모둠 (결과는 지우고, 학생이 모두 빠진 모둠은 없앤다) */
 function freshGroups(groups: ClassGroup[]): ClassGroup[] {
-  return groups.map((g) => ({ members: g.members, ...(g.team ? { team: true } : {}), ...(g.solo ? { solo: true } : {}), status: 'ready' as const }));
+  return groups
+    .filter((g) => (g.members ?? []).length > 0)
+    .map((g) => ({ members: g.members ?? [], ...(g.team ? { team: true } : {}), ...(g.solo ? { solo: true } : {}), status: 'ready' as const }));
 }
 
 async function shuffleClass(uid: string, body: any) {
@@ -720,7 +780,7 @@ async function shuffleClass(uid: string, body: any) {
     status: 'ready',
   }));
   const upd: Record<string, unknown> = {};
-  if (cls.status === 'playing') closeRound(classId, cls, upd, now);
+  if (cls.status === 'playing') await closeRound(classId, cls, upd, now);
   upd[`classes/${classId}/groups`] = groups;
   upd[`classes/${classId}/status`] = 'grouped';
   upd[`classes/${classId}/updatedAt`] = now;
@@ -735,18 +795,20 @@ async function startClass(uid: string, body: any) {
   const members = await getMembers(classId);
   const now = Date.now();
   // 시작 번호를 먼저 올려 두 번 눌러도 섞이지 않게 한다
-  const cls = await txn<ClassInfo>(
-    db().ref(`classes/${classId}`),
-    (cur) => {
-      if (cur.teacherUid !== uid) bad('선생님만 할 수 있어요.', 403);
-      if (!cur.groups?.length) bad('먼저 모둠을 지어 주세요.');
-      return { ...cur, round: (cur.round ?? 0) + 1, status: 'playing', updatedAt: now };
-    },
-    '수업 방이 없어졌어요.',
+  const cls = normalizeClass(
+    await txn<ClassInfo>(
+      db().ref(`classes/${classId}`),
+      (cur) => {
+        if (cur.teacherUid !== uid) bad('선생님만 할 수 있어요.', 403);
+        if (!cur.groups || !Object.keys(cur.groups).length) bad('먼저 모둠을 지어 주세요.');
+        return { ...cur, round: (cur.round ?? 0) + 1, status: 'playing', updatedAt: now };
+      },
+      '수업 방이 없어졌어요.',
+    ),
   );
   const round = cls.round;
   const upd: Record<string, unknown> = {};
-  if (before.status === 'playing') closeRound(classId, before, upd, now);
+  if (before.status === 'playing') await closeRound(classId, before, upd, now);
   const groups: ClassGroup[] = [];
   (cls.groups ?? []).forEach((g0, i) => {
     // 그사이 내보낸 학생은 뺀다
@@ -782,7 +844,14 @@ async function startClass(uid: string, body: any) {
     const order = list.map((m) => m.uid);
     upd[`rooms/${roomId}`] = room;
     list.forEach((m, k) => {
-      upd[`players/${roomId}/${m.uid}`] = { name: m.name, avatar: m.avatar, joinedAt: now + k } satisfies Player;
+      // 아직 이 방에 접속하지 않은 상태로 시작한다. 학생 화면이 열리면 usePresence 가 online 으로 바꾼다.
+      // (접속 기록이 없으면 끝내 들어오지 않은 학생의 차례가 영영 넘어가지 않는다)
+      upd[`players/${roomId}/${m.uid}`] = {
+        name: m.name,
+        avatar: m.avatar,
+        joinedAt: now + k,
+        presence: { online: false, lastSeen: now },
+      } satisfies Player;
       upd[`classMembers/${classId}/${m.uid}/assign`] = { round, group: i, roomId };
     });
     upd[`gameStates/${roomId}`] = buildState(room, order, now);
@@ -799,9 +868,10 @@ async function stopClass(uid: string, body: any) {
   const cls = await requireTeacher(classId, uid);
   const now = Date.now();
   const upd: Record<string, unknown> = {};
-  closeRound(classId, cls, upd, now);
-  upd[`classes/${classId}/groups`] = cls.groups ? freshGroups(cls.groups) : null;
-  upd[`classes/${classId}/status`] = cls.groups?.length ? 'grouped' : 'gathering';
+  await closeRound(classId, cls, upd, now);
+  const groups = freshGroups(cls.groups ?? []);
+  upd[`classes/${classId}/groups`] = groups.length ? groups : null;
+  upd[`classes/${classId}/status`] = groups.length ? 'grouped' : 'gathering';
   upd[`classes/${classId}/updatedAt`] = now;
   await db().ref().update(upd);
   return { ok: true };
@@ -811,18 +881,27 @@ async function kickMember(uid: string, body: any) {
   const classId = String(body.classId ?? '');
   const target = String(body.uid ?? '');
   const cls = await requireTeacher(classId, uid);
+  checkUid(target);
   const member = (await db().ref(`classMembers/${classId}/${target}`).get()).val() as ClassMember | null;
   if (!member) return { ok: true };
   const roomId = cls.status === 'playing' && member.assign?.round === cls.round ? member.assign.roomId : undefined;
+  // 놀이에서 빼면 놀이가 끝나 모둠 결과가 기록될 수 있다 (finishGame)
   if (roomId) await leaveRoom(target, { roomId }).catch(() => undefined);
-  const groups = (cls.groups ?? []).map((g) => ({ ...g, members: (g.members ?? []).filter((m) => m.uid !== target) }));
+  // 그래서 미리 읽어 둔 cls 로 groups 전체를 덮어쓰지 않고, 최신 모둠에서 이 학생만 뺀다
+  const now = Date.now();
   await db()
-    .ref()
-    .update({
-      [`classMembers/${classId}/${target}`]: null,
-      [`classes/${classId}/groups`]: cls.groups ? groups : null,
-      [`classes/${classId}/updatedAt`]: Date.now(),
+    .ref(`classes/${classId}`)
+    .transaction((cur: any) => {
+      if (cur === null) return null; // 캐시가 비어 있을 때의 첫 호출 (또는 이미 지워진 수업)
+      if (!cur.groups) return cur;
+      const c = normalizeClass(cur);
+      let groups = (c.groups ?? []).map((g) => ({ ...g, members: g.members.filter((m) => m.uid !== target) }));
+      // 놀이 중에는 모둠 번호가 방과 이어져 있으므로 빈 모둠도 남겨 둔다
+      if (c.status !== 'playing') groups = groups.filter((g) => g.members.length > 0);
+      const status = c.status === 'grouped' && groups.length === 0 ? 'gathering' : c.status;
+      return { ...cur, groups: groups.length ? groups : null, status, updatedAt: now };
     });
+  await db().ref(`classMembers/${classId}/${target}`).remove();
   return { ok: true };
 }
 
@@ -832,7 +911,8 @@ async function deleteClass(classId: string, cls: ClassInfo | null) {
     [`classMembers/${classId}`]: null,
   };
   if (cls) {
-    for (const g of cls.groups ?? []) if (g.roomId) upd[`rooms/${g.roomId}/status`] = 'closed';
+    // 모둠 방과 그 놀이 정보도 함께 지운다 (status 만 쓰면 지워진 방이 빈 노드로 다시 생길 수 있다)
+    for (const g of cls.groups ?? []) if (g.roomId) roomDeletePaths(g.roomId, upd);
     if (cls.code) {
       const link = (await db().ref(`roomCodes/${cls.code}`).get()).val() as CodeLink | null;
       if (link?.classId === classId) upd[`roomCodes/${cls.code}`] = null;
@@ -866,7 +946,7 @@ export async function cleanupOldRooms(limit = 100): Promise<number> {
   const classes = await db().ref('classes').orderByChild('updatedAt').endAt(cutoff).limitToFirst(limit).get();
   const ctasks: Promise<void>[] = [];
   classes.forEach((child) => {
-    ctasks.push(deleteClass(child.key!, child.val() as ClassInfo));
+    ctasks.push(deleteClass(child.key!, normalizeClass(child.val())));
   });
   await Promise.all(ctasks);
   // 주인 없는 참여 코드 정리

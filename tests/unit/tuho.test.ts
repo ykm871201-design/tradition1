@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { simulateThrow, POT_DISTANCES, createTuho, tuhoThrow, tuhoTimeUp, TUHO_ARROWS, rankByScore } from '../../shared/tuho';
+import { simulateThrow, POT_DISTANCES, createTuho, tuhoThrow, tuhoTimeUp, TUHO_ARROWS, rankByScore, quantize, clamp } from '../../shared/tuho';
 
 describe('투호 물리', () => {
   it('모든 거리에서 넣을 수 있고, 성공 범위가 너무 좁지 않다', () => {
@@ -36,5 +36,25 @@ describe('투호 진행', () => {
   it('동점 공동 순위', () => {
     const r = rankByScore([{ id: 'a', score: 3 }, { id: 'b', score: 5 }, { id: 'c', score: 3 }]);
     expect(r.map((x) => x.rank)).toEqual([1, 2, 2]);
+  });
+});
+
+describe('투호 입력 검증', () => {
+  it('숫자가 아닌 각도·힘·번호는 거절하고, NaN 이 판정에 퍼지지 않는다', () => {
+    const s = createTuho(['a', 'b'], 1000);
+    const now = s.startAt + 10;
+    for (const input of [
+      { angle: NaN, power: 0.5 },
+      { angle: 45, power: NaN },
+      { angle: Infinity, power: 0.5 },
+      { angle: 'x' as unknown as number, power: 0.5 },
+    ])
+      expect(() => tuhoThrow(s, 'a', 0, input, now)).toThrow(/올바르지/);
+    for (const index of [NaN, 0.5]) expect(() => tuhoThrow(s, 'a', index, { angle: 45, power: 0.5 }, now)).toThrow(/올바르지/);
+    expect(s.per.a.thrown).toBe(0);
+    const q = quantize({ angle: NaN, power: NaN });
+    expect(Number.isFinite(q.angle) && Number.isFinite(q.power)).toBe(true);
+    expect(clamp(NaN, 1, 2)).toBe(1);
+    expect(clamp(Infinity, 1, 2)).toBe(2);
   });
 });
