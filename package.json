@@ -13,7 +13,8 @@
     "preview": "vite preview",
     "test": "vitest run tests/unit",
     "test:rules": "firebase emulators:exec --only database --project demo-tradition \"vitest run tests/rules\"",
-    "test:e2e": "node tests/e2e/run-e2e.mjs"
+    "test:e2e": "node tests/e2e/run-e2e.mjs",
+    "test:api": "FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIREBASE_PROJECT_ID=demo-tradition vitest run tests/integration --testTimeout=60000"
   },
   "dependencies": {
     "@fontsource/jua": "^5.3.1",

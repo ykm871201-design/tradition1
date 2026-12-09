@@ -15,7 +15,7 @@ const config = {
   appId: env.VITE_FIREBASE_APP_ID,
 };
 
-export const onlineConfigured = useEmulator || !!env.VITE_FIREBASE_API_KEY;
+export { onlineConfigured } from './config';
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
